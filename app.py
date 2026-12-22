@@ -4,7 +4,7 @@ import datetime as dt
 import streamlit as st
 
 from fantasy import espn
-from views import formula_test, league, pickups
+from views import formula_test, league, pickups, results
 
 st.set_page_config(page_title="Fantasy NBA helper", page_icon="🏀", layout="wide")
 st.title("Fantasy NBA helper", anchor=False)
@@ -25,10 +25,13 @@ logs = league.remember("logs", version, lambda: espn.score(nba, scoring))
 settings = formula_test.settings()
 
 # A trades tab goes here next.
-pickups_tab, test_tab = st.tabs(["Daily pickups", "Test the formula"], key="tab",
-                                on_change="rerun")
+pickups_tab, results_tab, test_tab = st.tabs(
+    ["Daily pickups", "Check results", "Test the formula"], key="tab", on_change="rerun")
 with pickups_tab:
-    pickups.render(nba, logs, mine, version, settings)
+    pickups.render(nba, logs, mine, version, settings, scoring)
+with results_tab:
+    if results_tab.open:
+        results.render(nba, logs, mine, version, settings)
 with test_tab:
     formula_test.sliders()
     if test_tab.open:   # slow, so only when someone is looking

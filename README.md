@@ -31,6 +31,15 @@ manager can make the league viewable to the public in ESPN's league settings.
 
 The **Test the formula** tab has sliders for these and shows how each step would have done this season.
 
+## Check how it did
+1. Before the games, press **Save these projections** on Daily pickups. It downloads a small file.
+2. The next day, open the **Check results** tab and add that file. It pulls the real box scores from
+   ESPN and shows projected, actual and the difference for each player.
+
+Forgot to save? Pick a past day instead and the app rebuilds that day's projections from the games
+before it. Rebuilt numbers use who actually sat out, so they can differ from what you saw that day.
+The app doesn't keep your saved files, so hold on to them.
+
 ## Run it on your computer
 ```
 python3 -m venv .venv

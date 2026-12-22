@@ -12,18 +12,25 @@ VERSIONS = {"Season average only": "season", "Your baseline (season, last 15, la
             "+ who's out": "with_out", "+ defense (full formula)": "projection"}
 
 
+def day_ingredients(tracker: Tracker, day: pd.DataFrame) -> list[dict]:
+    """Formula ingredients and the real result for one day's games, from games before it."""
+    rosters, league, rows = tracker.rosters(), tracker.league_average(), []
+    for (_, team), played in day.groupby(["gid", "team"]):
+        ids = set(played["id"])
+        absent = [a for a in rosters.get(team, []) if a.id not in ids]
+        for r in played.itertuples():
+            found = tracker.ingredients(r.id, r.pos, r.opp, absent, league)
+            if found and found["gp"] >= MIN_GAMES:
+                rows.append({"period": r.period, "id": r.id, "name": r.name, "team": r.team,
+                             "actual": r.fp, **found})
+    return rows
+
+
 def replay(logs: pd.DataFrame) -> pd.DataFrame:
     """Formula ingredients and the real result for each rotation player's game."""
     tracker, rows = Tracker(), []
-    for period, day in logs.groupby("period"):
-        rosters, league = tracker.rosters(), tracker.league_average()
-        for (_, team), played in day.groupby(["gid", "team"]):
-            ids = set(played["id"])
-            absent = [a for a in rosters.get(team, []) if a.id not in ids]
-            for r in played.itertuples():
-                found = tracker.ingredients(r.id, r.pos, r.opp, absent, league)
-                if found and found["gp"] >= MIN_GAMES and found["mpg"] >= ROTATION_MINUTES:
-                    rows.append({"period": period, "id": r.id, "actual": r.fp, **found})
+    for _, day in logs.groupby("period"):
+        rows += [r for r in day_ingredients(tracker, day) if r["mpg"] >= ROTATION_MINUTES]
         tracker.add_day(day)
     return pd.DataFrame(rows)
 

@@ -8,6 +8,7 @@ import streamlit as st
 
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
 from fantasy.projection import MIN_GAMES, Settings, project, slate, track
+from fantasy.results import to_csv
 
 from .league import remember
 
@@ -42,7 +43,7 @@ def reason(p: dict, absent: list, names: dict[int, str]) -> str:
 
 
 def render(nba: NbaData, logs: pd.DataFrame, league: League | None, version: tuple,
-           settings: Settings) -> None:
+           settings: Settings, scoring: dict[str, float]) -> None:
     if league is None:
         st.info(f"**Demo:** showing players rostered in under {DEMO_ROSTERED_LIMIT}% of ESPN "
                 "leagues, with standard scoring. Connect your league in the sidebar to see "
@@ -79,6 +80,7 @@ def render(nba: NbaData, logs: pd.DataFrame, league: League | None, version: tup
         f = f[f["rostered"] < DEMO_ROSTERED_LIMIT]
     else:
         f = f[f["id"].isin(league.status)]
+    everyone = f.sort_values("projection", ascending=False)   # saved even if filtered below
     if wanted:
         f = f[[bool(set(e) & set(wanted)) for e in f["eligible"]]]
     if f.empty:
@@ -118,6 +120,12 @@ def render(nba: NbaData, logs: pd.DataFrame, league: League | None, version: tup
         column_config={"Projected": number, "Season avg": number,
                        "Why": st.column_config.TextColumn(width="large"),
                        "Heads up": st.column_config.TextColumn(width="medium")}).selection.rows
+    loaded = dt.datetime.fromtimestamp(nba.loaded_at, EASTERN)
+    st.download_button(
+        "Save these projections", to_csv(everyone, day, f"{loaded:%b %d, %I:%M %p} ET", scoring),
+        file_name=f"projections-{day}.csv", mime="text/csv", on_click="ignore",
+        help="Saves every free agent, not just the ones shown. After the games, add the file on "
+             "the Check results tab to see how the projections did.")
     p = records[picked[0] if picked and picked[0] < len(records) else 0]
     math(p, absent[p["team"]], names, tracker, settings)
 
