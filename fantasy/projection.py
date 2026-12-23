@@ -218,6 +218,22 @@ def slate(tracker: Tracker, players: pd.DataFrame, games: pd.DataFrame,
     return pd.DataFrame(rows), absent
 
 
+def upcoming(tracker: Tracker, players: pd.DataFrame, games: pd.DataFrame,
+             s: Settings = Settings()) -> pd.DataFrame:
+    """A projection for each player in each of the games, in date order. Injuries are assumed
+    to stay as they are now."""
+    days = []
+    for date, day in games.groupby("date"):
+        rows, _ = slate(tracker, players, day)
+        if not rows.empty:
+            days.append(rows[rows["gp"] >= MIN_GAMES].assign(date=date))
+    if not days or not sum(map(len, days)):
+        return pd.DataFrame()
+    f = pd.concat(days, ignore_index=True)
+    f.loc[f.duplicated("id"), "returning"] = 0.0   # only the first game back is a comeback
+    return project(f, s)
+
+
 def terms(f: pd.DataFrame) -> pd.DataFrame:
     """The learned formula's ingredients, all in fantasy points, so any scoring rules work."""
     usual = f["rate"] * (f["recent_min"] + f["mpg"]) / 2

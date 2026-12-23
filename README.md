@@ -1,7 +1,8 @@
 # Fantasy NBA helper
 
 Ranks free agents in your ESPN points league by projected fantasy points for one day.
-Anyone can use it: type in a league ID and it shows that league's free agents.
+The **Rest of matchup** tab does the same for every game left in your matchup, so players with more
+games get credit for them. Anyone can use it: type in a league ID and it shows that league's free agents.
 
 ## Put it online for free (Streamlit Community Cloud)
 1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.

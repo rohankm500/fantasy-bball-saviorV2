@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from fantasy import backtest, espn
-from fantasy.projection import LEARNED, TERMS, Settings, project, slate, track
+from fantasy.projection import LEARNED, TERMS, Settings, project, slate, track, upcoming
 
 BASE = dict(gp=20, season=20.0, l15=22.0, l7=25.0, pos_raw=1.0, pos_games=60, overall_def=1.0,
             **{f"{k}_{w}": 0.0 for k in ("star", "same", "rest")
@@ -127,6 +127,22 @@ def test_recent_minutes_opponent_and_time_off():
     assert away["returning"] == 1 and steady["returning"] == 0
     assert away["recent_min"] < away["mpg"] < 30
     assert steady["opp_fpts"] > 1 > t.ingredients(20, 1, 1, [], league)["opp_fpts"]
+
+
+def test_upcoming_covers_every_game_and_one_comeback():
+    logs = small_season()
+    last = logs[(logs["period"] == 6) & (logs["id"] != 11)]
+    late = last.assign(period=20, gid="20", date=dt.date(2026, 1, 20))
+    tracker = track(pd.concat([logs, late]), 21)
+    players = pd.DataFrame([dict(id=i, name=str(i), pos=p, team=t, injury="ACTIVE")
+                            for i, p, t in [(10, 1, 1), (11, 2, 1), (20, 1, 2)]])
+    games = pd.DataFrame([dict(home=1, away=2, date=dt.date(2026, 1, 21)),
+                          dict(home=2, away=1, date=dt.date(2026, 1, 23)),
+                          dict(home=1, away=5, date=dt.date(2026, 1, 25))])
+    f = upcoming(tracker, players, games, Settings(learned=True))
+    assert f.groupby("id").size().to_dict() == {10: 3, 11: 3, 20: 2}
+    assert list(f.loc[f["id"] == 11, "returning"]) == [1, 0, 0]
+    assert list(f.loc[f["id"] == 10, "home"]) == [True, False, True]
 
 
 def test_backtest_never_sees_the_future(fake):
