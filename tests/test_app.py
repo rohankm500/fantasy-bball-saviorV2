@@ -68,7 +68,11 @@ def test_disconnect_forgets_everything(fake):
 
 def test_sliders_change_pickups(fake):
     at = open_app()
+    assert at.slider(key="f_season").disabled      # the learned formula is on by default
+    learned = table(at)["Projected"].max()
+    at.radio(key="f_mode").set_value("My own sliders").run()
     before = table(at)["Projected"].max()
+    assert before != learned
     at.slider(key="f_season").set_value(0)
     at.slider(key="f_l15").set_value(0).run()
     assert not at.exception and table(at)["Projected"].max() != before

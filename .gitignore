@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 .streamlit/secrets.toml
 .DS_Store
+tests/formula_model/data/

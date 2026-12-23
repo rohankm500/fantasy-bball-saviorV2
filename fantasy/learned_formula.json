@@ -1,0 +1,17 @@
+{
+  "trained_on": [
+    2022,
+    2026
+  ],
+  "weights": {
+    "season_minutes": 0.1551,
+    "recent_minutes": 0.591,
+    "last_15": 0.2067,
+    "star_out": 0.5055,
+    "star_out_same_position": 0.6752,
+    "others_out": 0.504,
+    "opponent": 1.1819,
+    "home": 0.0304,
+    "returning": -0.1497
+  }
+}

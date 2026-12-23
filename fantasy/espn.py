@@ -31,7 +31,7 @@ TEAMS = {
 }
 # ESPN's stat ids
 PTS, BLK, STL, AST, OREB, REB, TO = "0", "1", "2", "3", "4", "6", "11"
-FGM, FGA, FTM, FTA, TPM, MIN = "13", "14", "15", "16", "17", "40"
+FGM, FGA, FTM, FTA, TPM, MIN, GP = "13", "14", "15", "16", "17", "40", "42"
 DEFAULT_SCORING = {PTS: 1, REB: 1, AST: 2, STL: 4, BLK: 4, TO: -2,
                    FGM: 2, FGA: -1, FTM: 1, FTA: -1, TPM: 1}
 
@@ -77,6 +77,7 @@ class NbaData:
     players: pd.DataFrame
     logs: pd.DataFrame    # one row per player per finished game
     stats: pd.DataFrame   # the full box score for each row of logs
+    last_season: pd.DataFrame   # last season's totals for each player, indexed by id
     loaded_at: float
 
 
@@ -141,7 +142,7 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
     now = now or time.time()
     schedule = fetch_schedule(season)
     games = schedule.set_index("gid").to_dict("index")
-    players, logs, stats = {}, [], []
+    players, logs, stats, last = {}, [], [], {}
     for entry in _all_players(season, POINTS_DEFAULTS):
         p = entry["player"]
         pid, pos = p["id"], p.get("defaultPositionId")
@@ -157,6 +158,10 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
         for x in p.get("stats", []):
             box, gid = x.get("stats") or {}, str(x.get("externalId"))
             g = games.get(gid)
+            # split 0 = a whole season's totals
+            if (x.get("seasonId") == season - 1 and x.get("statSplitTypeId") == 0
+                    and x.get("statSourceId") == 0 and box.get(MIN, 0) > 0):
+                last[pid] = box
             # split 5 = a single game, source 0 = what really happened (not a projection)
             if (x.get("seasonId") != season or x.get("statSplitTypeId") != 5
                     or x.get("statSourceId") != 0 or not g or gid in seen
@@ -169,16 +174,18 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
             logs.append({"id": pid, "name": p["fullName"], "pos": pos, "gid": gid,
                          "period": g["period"], "date": g["date"], "team": team,
                          "opp": g["away"] if team == g["home"] else g["home"],
-                         "min": box[MIN], "pts": box.get(PTS, 0),
+                         "home": team == g["home"], "min": box[MIN], "pts": box.get(PTS, 0),
                          "poss": (box.get(FGA, 0) + 0.44 * box.get(FTA, 0)
                                   - box.get(OREB, 0) + box.get(TO, 0))})
             stats.append(box)
     if not players:
         raise EspnError("ESPN returned no players. Try again shortly.")
-    columns = ["id", "name", "pos", "gid", "period", "date", "team", "opp", "min", "pts", "poss"]
+    columns = ["id", "name", "pos", "gid", "period", "date", "team", "opp", "home",
+               "min", "pts", "poss"]
     return NbaData(season, schedule, pd.DataFrame(list(players.values())),
                    pd.DataFrame(logs, columns=columns),
-                   pd.DataFrame(stats).fillna(0).astype("float32"), now)
+                   pd.DataFrame(stats).fillna(0).astype("float32"),
+                   pd.DataFrame.from_dict(last, orient="index").fillna(0), now)
 
 
 def fetch_league(season: int, login: Login) -> League:
@@ -194,8 +201,20 @@ def fetch_league(season: int, login: Login) -> League:
     return League(settings.get("name") or "Your league", scoring, status)
 
 
+def _points(stats: pd.DataFrame, scoring: dict[str, float]):
+    used = [s for s in scoring if s in stats]
+    return stats[used].to_numpy(dtype=float) @ [scoring[s] for s in used]
+
+
+def score_last_season(nba: NbaData, scoring: dict[str, float]) -> dict[int, tuple]:
+    """Each player's games, minutes and fantasy points last season."""
+    s = nba.last_season
+    if s.empty or GP not in s:
+        return {}
+    return dict(zip(s.index, zip(s[GP], s[MIN], _points(s, scoring))))
+
+
 def score(nba: NbaData, scoring: dict[str, float]) -> pd.DataFrame:
     """Game logs in date order, with fantasy points under the given scoring rules."""
-    used = [s for s in scoring if s in nba.stats]
-    points = nba.stats[used].to_numpy(dtype=float) @ [scoring[s] for s in used]
+    points = _points(nba.stats, scoring)
     return nba.logs.assign(fp=points).sort_values(["period", "gid"]).reset_index(drop=True)
