@@ -29,6 +29,10 @@ by a learned weight and adds them up:
 - **Opponent:** how many fantasy points the other team usually allows.
 - **Home court**, and a cut for the first game after time off.
 
+Each projection comes with an **80% confidence interval**: if the player plays, their score should land
+in it about 8 times out of 10. It's wider for bigger projections and for leagues whose scoring swings
+more from game to game.
+
 The weights are in `fantasy/learned_formula.json`. The model that learns them is in
 [`tests/formula_model`](tests/formula_model), with its [results](tests/formula_model/results.md).
 

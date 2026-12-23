@@ -21,6 +21,10 @@ def change(x: float) -> str:
     return f"{n:+d}%" if n else "0%"
 
 
+def interval(p: dict) -> str:
+    return f"{round(p['low'])} to {round(p['high'])}"
+
+
 def reason(p: dict, absent: list, names: dict[int, str], learned: bool) -> str:
     """The biggest things moving this projection, in a few words."""
     parts = []
@@ -104,6 +108,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     table = pd.DataFrame({
         "Player": f["name"],
         "Projected": f["projection"],
+        "80% confidence interval": [interval(p) for p in records],
         "Form": f["tag"].map(TAGS),
         "Why": [reason(p, absent[p["team"]], names, settings.learned)
                 for p in records],
@@ -119,7 +124,11 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     picked = st.dataframe(
         table, hide_index=True, width="stretch", height=430, on_select="rerun",
         selection_mode="single-row", key=f"table_{day}_{'-'.join(wanted or [])}",
-        column_config={"Projected": number, "Season avg": number,
+        column_config={"Projected": number,
+                       "80% confidence interval": st.column_config.TextColumn(
+                           help="If they play, their score should land in this range about 8 "
+                                "times out of 10."),
+                       "Season avg": number,
                        "Why": st.column_config.TextColumn(width="large"),
                        "Heads up": st.column_config.TextColumn(width="medium")}).selection.rows
     p = records[picked[0] if picked and picked[0] < len(records) else 0]
@@ -165,6 +174,7 @@ def math(p: dict, absent: list, names: dict, tracker, settings: Settings) -> Non
     steps = learned_steps(p) if settings.learned else slider_steps(p, settings)
     st.subheader(f"{p['name']}: {p['projection']:.1f} projected", anchor=False)
     st.table(pd.DataFrame(steps, columns=["Step", "Points so far", "How"]).set_index("Step"))
+    st.markdown(f"**80% confidence interval:** {interval(p)} fantasy points, if they play")
     out = [f"{names[a.id]}{' (star)' if a.star else ''}" for a in absent if a.id != p["id"]]
     st.markdown(
         f"**Out for {TEAMS[p['team']]}:** {', '.join(out) or 'nobody in the rotation'}  \n"

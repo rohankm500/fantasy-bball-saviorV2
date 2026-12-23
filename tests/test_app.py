@@ -33,6 +33,9 @@ def test_demo_then_connect(fake):
     at = open_app()
     assert "Demo" in at.info[0].value
     assert table(at)["Projected"].is_monotonic_decreasing
+    first = table(at).iloc[0]
+    low, high = map(int, first["80% confidence interval"].split(" to "))
+    assert low <= round(first["Projected"]) <= high
     connect(at, "111")
     assert not at.info and at.sidebar.subheader[0].value == "League 111"
     assert len(table(at)) == 24

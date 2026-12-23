@@ -9,7 +9,8 @@ How it works
    that don't help. This is judged on seasons later than the ones it learned from.
 3. Learn final weights from every finished season, then check them on the current season, which
    had no part in steps 1 and 2.
-4. Train a stronger model (decision trees) on the same games. It can't be written as a formula,
+4. Learn the 80% range: the low and high ends that 10% of games fall below and above.
+5. Train a stronger model (decision trees) on the same games. It can't be written as a formula,
    but it shows how much accuracy the formula is leaving behind.
 """
 from __future__ import annotations
@@ -31,7 +32,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
 from fantasy import backtest, espn  # noqa: E402
-from fantasy.projection import TERMS, project, terms  # noqa: E402
+from fantasy.projection import TERMS, project, range_parts, terms  # noqa: E402
 
 FORMULA_FILE = ROOT / "fantasy" / "learned_formula.json"
 DATA = HERE / "data"
@@ -40,6 +41,7 @@ CHECK_SEASONS = 3        # how many finished seasons to judge ingredients on
 WORTH_KEEPING = 0.001    # an ingredient must lower the average miss by this much
 PICKUP_LIMIT = 25        # season averages under this are typical of free agents
 ENOUGH_GAMES = 1000
+RANGE_GROUPS = [(-99, 15), (15, 25), (25, 40), (40, 999)]
 NOT_FEATURES = {"id", "period", "actual"}
 # A different style of league, to check that the weights carry over.
 OTHER_SCORING = {espn.PTS: 1, espn.REB: 1.2, espn.AST: 1.5, espn.STL: 3, espn.BLK: 3, espn.TO: -1}
@@ -89,6 +91,44 @@ def learn(rows: pd.DataFrame, names: list[str]) -> pd.Series:
 
 def apply(rows: pd.DataFrame, weights: pd.Series) -> np.ndarray:
     return rows[list(weights.index)].to_numpy() @ weights.to_numpy()
+
+
+def learn_range(rows: pd.DataFrame, weights: pd.Series) -> dict[str, dict[str, float]]:
+    """How far below and above the projection the 80% range should reach."""
+    guess = pd.Series(apply(rows, weights), rows.index)
+    parts = range_parts(rows, guess)
+    x, y = parts.to_numpy(), (rows["actual"] - guess).to_numpy()
+    out = {}
+    for end, share in (("low", 0.1), ("high", 0.9)):
+        w, pull = np.zeros(x.shape[1]), np.ones(len(y))
+        for _ in range(300):
+            pulled = x.T * pull
+            new = np.linalg.solve(pulled @ x, pulled @ y)
+            done, w = np.abs(new - w).max() < 1e-4, new
+            if done:
+                break
+            off = y - x @ w
+            pull = np.where(off > 0, share, 1 - share) / np.maximum(np.abs(off), 0.05)
+        out[end] = dict(zip(parts, w))
+    return out
+
+
+def covered(rows: pd.DataFrame, guess, spread: dict) -> pd.Series:
+    guess = pd.Series(np.asarray(guess), rows.index)
+    parts = range_parts(rows, guess)
+    low, high = (guess + sum(spread[e][k] * parts[k] for k in parts) for e in ("low", "high"))
+    return rows["actual"].between(low, high)
+
+
+def range_report(rows: pd.DataFrame, train: pd.DataFrame, names: list[str], name: str) -> str:
+    """A table row: how often the real score landed in the range, overall and by projection."""
+    weights = learn(train, names)
+    spread, guess = learn_range(train, weights), apply(rows, weights)
+    hit = covered(rows, guess, spread)
+    groups = [hit[(guess >= a) & (guess < b)].mean() for a, b in RANGE_GROUPS]
+    original = covered(rows, project(rows.assign(home=rows["home_game"]))["projection"], spread)
+    return f"| {name} | {hit.mean():.0%} | " + " | ".join(
+        f"{g:.0%}" for g in groups) + f" | {original.mean():.0%} |"
 
 
 def miss(rows: pd.DataFrame, guess) -> float:
@@ -177,6 +217,8 @@ def main() -> None:
 
     by = table.pivot(index="season", columns="version", values="miss")
     wins = bool((by["Learned formula"] < by["Original formula"]).all())
+    everything = pd.concat(finished.values())
+    spread = learn_range(everything, weights)
     carried = learn(before(finished, current - 1), names)
     lines = [
         "# Results", "", f"Made by `train.py` on {today}. Don't edit by hand.", "",
@@ -194,6 +236,18 @@ def main() -> None:
         f"Learned from {label(done[0])} to {label(done[-1])}: {len(pd.concat(finished.values())):,} "
         "games. Multiply each ingredient by its weight and add them up.", "",
         "| Ingredient | Weight |", "|---|---|", *(f"| {TERMS[k]} | {v:.3f} |" for k, v in weights.items()),
+        "", "## The 80% range", "",
+        "How often the real score landed inside the range, which should be 80%. Each season used a "
+        "range learned from earlier seasons.", "",
+        "| Season | All | Under 15 projected | 15 to 25 | 25 to 40 | 40+ | With the original formula |",
+        "|---|---|---|---|---|---|---|",
+        *(range_report(games[s], before(games, s), names, label(s)) for s in tested),
+        range_report(other, before(finished, current - 1), names,
+                     f"{label(current - 1)}, other scoring"), "",
+        "Low end = projection " + " ".join(f"{v:+.3f} × {k}" for k, v in spread["low"].items())
+        + ". High end = projection " + " ".join(f"{v:+.3f} × {k}" for k, v in spread["high"].items())
+        + ". Swing is the square root of the projection times how much scores jump around under the "
+        "league's scoring rules.",
         "", "## Other scoring rules", "",
         f"The same weights on {label(current - 1)} with different scoring (no shooting stats, fewer "
         f"points for steals and blocks): original formula {miss(other, project(other)['projection']):.2f}, "
@@ -206,7 +260,9 @@ def main() -> None:
     elif save:
         FORMULA_FILE.write_text(json.dumps(
             {"trained_on": [done[0], done[-1]],
-             "weights": {k: round(float(v), 4) for k, v in weights.items()}}, indent=2) + "\n")
+             "weights": {k: round(float(v), 4) for k, v in weights.items()},
+             "range": {end: {k: round(float(v), 4) for k, v in w.items()}
+                       for end, w in spread.items()}}, indent=2) + "\n")
         print(f"Saved to {FORMULA_FILE.relative_to(ROOT)}. The app uses it from now on.")
     else:
         print("Run again with --save to give this formula to the app.")

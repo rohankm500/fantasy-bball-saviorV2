@@ -7,7 +7,7 @@ import pytest
 from fantasy import backtest, espn
 from fantasy.projection import LEARNED, TERMS, Settings, project, slate, track
 
-BASE = dict(gp=20, season=20.0, l15=22.0, l7=25.0, pos_raw=1.0, pos_games=60, overall_def=1.0,
+BASE = dict(swing=5.0, gp=20, season=20.0, l15=22.0, l7=25.0, pos_raw=1.0, pos_games=60, overall_def=1.0,
             **{f"{k}_{w}": 0.0 for k in ("star", "same", "rest")
                for w in ("now", "season", "l15", "l7")})
 
@@ -111,10 +111,35 @@ def test_learned_formula_adds_up_weighted_ingredients(monkeypatch):
     assert r["with_opponent"] + r["from_home"] + r["from_returning"] == r["projection"]
 
 
+def test_range_widens_with_the_swings(monkeypatch):
+    monkeypatch.setitem(LEARNED, "range", {"low": {"projection": .1, "swing": -1.0},
+                                           "high": {"projection": -.1, "swing": 1.2}})
+    r = one()                                         # projects 21.6, and swing is (21.6 x 5)^.5
+    assert r["low"] == pytest.approx(21.6 * 1.1 - 108 ** .5)
+    assert r["high"] == pytest.approx(21.6 * .9 + 1.2 * 108 ** .5)
+    wild = one(swing=10.0)
+    assert wild["low"] < r["low"] < r["projection"] < r["high"] < wild["high"]
+
+
+def test_saved_range_surrounds_the_projection():
+    for size in (5.0, 20.0, 60.0):
+        r = one(season=size, l15=size, l7=size, swing=6.0)
+        assert r["low"] < r["projection"] < r["high"]
+
+
 def test_rate_leans_on_last_season():
     fresh, known = track(small_season(), 7), track(small_season(), 7, {10: (70, 2000, 4000.0)})
     assert known.rate(10) == pytest.approx((240 + 300 * 2) / (180 + 300))
     assert fresh.rate(10) == pytest.approx((240 + 100 * 600 / 720) / (180 + 100))
+
+
+def test_swing_follows_the_scoring_rules():
+    logs = small_season()
+    logs.loc[logs["period"] == 6, "fp"] += 6          # every player beats their average by 6
+    double = logs.assign(fp=logs["fp"] * 2)
+    swing = lambda x: (lambda t: t.ingredients(10, 1, 2, [], t.league_average()))(track(x, 7))["swing"]
+    assert swing(logs) == pytest.approx(4 * 36 / 100)
+    assert swing(double) == pytest.approx(2 * swing(logs))
 
 
 def test_recent_minutes_opponent_and_time_off():

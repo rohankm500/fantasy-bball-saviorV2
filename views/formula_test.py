@@ -73,6 +73,8 @@ def results(logs: pd.DataFrame, last_season: dict, version: tuple, s: Settings) 
             format="%.2f", help="Fantasy points away from the real result. Lower is better."),
         "Better than season average": st.column_config.NumberColumn(format="%+.1f%%"),
         "Too high or low by": st.column_config.NumberColumn(format="%+.2f")})
+    st.markdown(f"**80% confidence interval:** the real score landed inside it "
+                f"{backtest.in_range(rows, s):.0%} of the time.")
     st.caption(f"{len(rows):,} games by players averaging 15+ minutes, projected using only "
                "earlier games. It assumes you knew exactly who would sit out, so real results "
                "will be a little worse.")
