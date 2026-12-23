@@ -13,11 +13,15 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
+from .projection import LastSeason
+
 BASE = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{season}"
 POINTS_DEFAULTS = "/segments/0/leaguedefaults/2"
 EASTERN = ZoneInfo("America/New_York")
 TIMEOUT = 30
 PAGE_SIZE = 250
+LAST_SEASON_GAMES = 15   # fewer than this last season isn't enough to go on
+PICKUP_LIMIT = 50        # rostered in under this % of leagues = a typical free agent
 GAME_SECONDS = 4 * 3600   # a box score is only used once the game is surely over
 
 POSITIONS = {1: "PG", 2: "SG", 3: "SF", 4: "PF", 5: "C"}
@@ -31,7 +35,7 @@ TEAMS = {
 }
 # ESPN's stat ids
 PTS, BLK, STL, AST, OREB, REB, TO = "0", "1", "2", "3", "4", "6", "11"
-FGM, FGA, FTM, FTA, TPM, MIN = "13", "14", "15", "16", "17", "40"
+FGM, FGA, FTM, FTA, TPM, MIN, GP = "13", "14", "15", "16", "17", "40", "42"
 DEFAULT_SCORING = {PTS: 1, REB: 1, AST: 2, STL: 4, BLK: 4, TO: -2,
                    FGM: 2, FGA: -1, FTM: 1, FTA: -1, TPM: 1}
 
@@ -78,6 +82,7 @@ class NbaData:
     logs: pd.DataFrame    # one row per player per finished game
     stats: pd.DataFrame   # the full box score for each row of logs
     loaded_at: float
+    last: pd.DataFrame    # last season's totals, indexed by player id
 
 
 def current_season(today: dt.date) -> int:
@@ -141,7 +146,7 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
     now = now or time.time()
     schedule = fetch_schedule(season)
     games = schedule.set_index("gid").to_dict("index")
-    players, logs, stats = {}, [], []
+    players, logs, stats, last = {}, [], [], {}
     for entry in _all_players(season, POINTS_DEFAULTS):
         p = entry["player"]
         pid, pos = p["id"], p.get("defaultPositionId")
@@ -156,6 +161,10 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
         seen = set()
         for x in p.get("stats", []):
             box, gid = x.get("stats") or {}, str(x.get("externalId"))
+            if (x.get("seasonId") == season - 1 and x.get("statSplitTypeId") == 0
+                    and x.get("statSourceId") == 0 and box.get(MIN, 0) > 0
+                    and box.get(GP, 0) >= LAST_SEASON_GAMES):
+                last[pid] = box
             g = games.get(gid)
             # split 5 = a single game, source 0 = what really happened (not a projection)
             if (x.get("seasonId") != season or x.get("statSplitTypeId") != 5
@@ -178,7 +187,8 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
     columns = ["id", "name", "pos", "gid", "period", "date", "team", "opp", "min", "pts", "poss"]
     return NbaData(season, schedule, pd.DataFrame(list(players.values())),
                    pd.DataFrame(logs, columns=columns),
-                   pd.DataFrame(stats).fillna(0).astype("float32"), now)
+                   pd.DataFrame(stats).fillna(0).astype("float32"), now,
+                   pd.DataFrame.from_dict(last, orient="index").fillna(0))
 
 
 def fetch_league(season: int, login: Login) -> League:
@@ -199,3 +209,16 @@ def score(nba: NbaData, scoring: dict[str, float]) -> pd.DataFrame:
     used = [s for s in scoring if s in nba.stats]
     points = nba.stats[used].to_numpy(dtype=float) @ [scoring[s] for s in used]
     return nba.logs.assign(fp=points).sort_values(["period", "gid"]).reset_index(drop=True)
+
+
+def last_season(nba: NbaData, scoring: dict[str, float]) -> LastSeason:
+    """Last season's fantasy points per minute under the given scoring rules."""
+    if nba.last.empty:
+        return LastSeason()
+    used = [s for s in scoring if s in nba.last]
+    points = nba.last[used].to_numpy(dtype=float) @ [scoring[s] for s in used]
+    points, minutes = pd.Series(points, nba.last.index), nba.last[MIN]
+    owned = nba.players.set_index("id")["rostered"].reindex(nba.last.index)
+    pickups = owned < PICKUP_LIMIT
+    typical = points[pickups].sum() / minutes[pickups].sum() if pickups.any() else None
+    return LastSeason((points / minutes).to_dict(), typical)

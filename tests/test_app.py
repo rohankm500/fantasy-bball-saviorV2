@@ -1,7 +1,9 @@
 """Runs the real page against the made-up season."""
+import datetime as dt
+
 from streamlit.testing.v1 import AppTest
 
-from .fake_espn import COOKIES
+from .fake_espn import COOKIES, DAYS
 
 
 def open_app(**query):
@@ -69,8 +71,8 @@ def test_disconnect_forgets_everything(fake):
 def test_sliders_change_pickups(fake):
     at = open_app()
     before = table(at)["Projected"].max()
-    at.slider(key="f_season").set_value(0)
-    at.slider(key="f_l15").set_value(0).run()
+    at.slider(key="f_star").set_value(0)
+    at.slider(key="f_minutes").set_value(100).run()
     assert not at.exception and table(at)["Projected"].max() != before
 
 
@@ -80,6 +82,19 @@ def test_espn_down(fake):
 
 
 def test_no_games_today(fake):
-    for g in fake.games[-2:]:
+    for g in fake.games[2 * DAYS:2 * DAYS + 2]:
         g["date"] += 86400_000
     assert "No NBA games" in open_app().warning[0].value
+
+
+def test_matchup_total_rewards_more_games(fake):
+    at = open_app()
+    end = next(d for d in at.date_input if d.label == "Matchup ends")
+    end.set_value(at.date_input[0].value + dt.timedelta(days=2)).run()
+    at.segmented_control[0].set_value("Rest of matchup").run()
+    assert not at.exception
+    t = table(at)
+    assert t["Matchup total"].is_monotonic_decreasing and t["Games left"].max() >= 1
+    one = t[t["Games left"] == 1]
+    assert (abs(one["Matchup total"] - one["Projected"]) < 1e-9).all()
+    assert (t["Opponent"].str.count(",") + 1 == t["Games left"]).all()

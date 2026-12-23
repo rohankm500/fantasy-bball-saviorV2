@@ -18,6 +18,7 @@ MIN_REFRESH_SECONDS = 120   # so one visitor can't make the app hammer ESPN for 
 
 @st.cache_resource(ttl=CACHE_SECONDS, max_entries=1, show_spinner="Loading NBA stats from ESPN…")
 def load_nba(season: int) -> espn.NbaData:
+    """This season's games and last season's totals."""
     return espn.fetch_nba(season)
 
 

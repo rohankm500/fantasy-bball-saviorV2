@@ -1,6 +1,6 @@
 """The projection formula. No web calls and no page code in here.
 
-    Projection = Baseline x Who's out x Defense
+    Projection = Recent minutes x Points per minute x (Who's out + Defense)
 
 Tracker reads past games and measures the ingredients. project() combines them using the
 adjustable Settings, so moving a slider never needs the games to be read again.
@@ -8,7 +8,7 @@ adjustable Settings, so moving a slider never needs the games to be read again.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -17,31 +17,32 @@ ROTATION_MINUTES = 15   # a teammate's absence only matters if they play this mu
 STAR_MINUTES = 28
 STARS_PER_TEAM = 2
 MIN_GAMES = 5
-WINDOWS = {"season": 0, "l15": 15, "l7": 7}   # 0 = every game
+MINUTES_KEEP = (50, 60, 70, 80, 90, 100)   # choices for Settings.minutes_keep, in percent
+USUAL_HALF_LIFE = 10    # games, for how much of the team is usually missing
+TRIM = 0.95             # pickups land a little under minutes x rate, so take a bit off
+POSITION_CAUTION = 60   # games before position numbers are half trusted
 OUT = {"OUT", "INJURY_RESERVE", "SUSPENSION"}
 
 
 @dataclass(frozen=True)
 class Settings:
-    w_season: float = 0.50
-    w_l15: float = 0.30
-    w_l7: float = 0.20
-    star_strength: float = 0.60    # share of a missing star's output teammates pick up
-    same_position: float = 0.25    # extra for teammates at the star's position
-    team_strength: float = 0.40    # the same idea for the rest of the rotation
-    position_share: float = 0.60   # of defense; the rest is overall defensive rating
-    position_caution: float = 60   # games before position numbers are half trusted
+    minutes_keep: int = 70         # each older game counts this % as much as the next one
+    rate_minutes: float = 200      # minutes of last season's scoring rate mixed into this one's
+    star_strength: float = 0.70    # share of a missing star's output teammates pick up
+    same_position: float = 0.60    # extra for teammates at the star's position
+    team_strength: float = 0.80    # the same idea for the rest of the rotation
+    position_strength: float = 0.70   # how much points allowed to the position count
+    overall_strength: float = 1.00    # how much overall defensive rating counts
     hot_cold: float = 0.15
-    lowest: float = 0.85           # limits on the "who's out" effect
-    highest: float = 1.25
+    lowest: float = 0.70           # safety limits on the "who's out" effect
+    highest: float = 1.50
 
-    @property
-    def weights(self) -> dict[str, float]:
-        """Baseline weights, rescaled to add up to 1."""
-        raw = {"season": self.w_season, "l15": self.w_l15, "l7": self.w_l7}
-        total = sum(raw.values())
-        return {k: v / total for k, v in raw.items()} if total else {
-            "season": 1.0, "l15": 0.0, "l7": 0.0}
+
+@dataclass(frozen=True)
+class LastSeason:
+    """Fantasy points per minute last season, for players with enough games."""
+    rates: dict[int, float] = field(default_factory=dict)
+    typical: float | None = None   # for everyone else; None = this season's league rate
 
 
 @dataclass(frozen=True)
@@ -60,10 +61,18 @@ def missing(absences: list[Absence], pos: int, skip: int) -> tuple[float, float,
             sum(a.share for a in others if not a.star))
 
 
+def fading(values: list[float], keep: float) -> float:
+    """Average where each older game counts `keep` times as much as the next one."""
+    w = keep ** np.arange(len(values))[::-1]
+    return float(w @ np.asarray(values, dtype=float) / w.sum())
+
+
 class Tracker:
     """What was known after the games added so far. Add days in order."""
 
-    def __init__(self) -> None:
+    def __init__(self, last: LastSeason = LastSeason()) -> None:
+        self.last = last
+        self.total = [0.0, 0.0]   # fantasy points and minutes, league-wide
         self.games: dict[int, list[dict]] = defaultdict(list)   # player -> their games
         self.team: dict[int, int] = {}
         self.pos: dict[int, int] = {}
@@ -102,13 +111,21 @@ class Tracker:
         games = self.games.get(pid)
         if not games:
             return None
-        row = {"gp": len(games), "mpg": sum(g["min"] for g in games) / len(games)}
+        minutes, points = [g["min"] for g in games], [g["fp"] for g in games]
+        row = {"gp": len(games), "mpg": sum(minutes) / len(games), "sum_fp": sum(points),
+               "sum_min": sum(minutes), "season": sum(points) / len(games),
+               "l7": sum(points[-7:]) / len(points[-7:])}
+        for keep in MINUTES_KEEP:
+            row[f"min_{keep}"] = fading(minutes, keep / 100)
+        typical = self.last.typical
+        if typical is None:
+            typical = self.total[0] / self.total[1] if self.total[1] else 0.0
+        row["last_rate"] = self.last.rates.get(pid, typical)
+        row["has_last"] = pid in self.last.rates
         row["star_now"], row["same_now"], row["rest_now"] = missing(absences, pos, pid)
-        for name, size in WINDOWS.items():
-            part = games[-size:]
-            row[name] = sum(g["fp"] for g in part) / len(part)
-            for i, kind in enumerate(("star", "same", "rest")):
-                row[f"{kind}_{name}"] = sum(g["missing"][i] for g in part) / len(part)
+        for i, kind in enumerate(("star", "same", "rest")):
+            row[f"{kind}_usual"] = fading([g["missing"][i] for g in games],
+                                          0.5 ** (1 / USUAL_HALF_LIFE))
         by_pos, per_poss = league
         fpts, n = self.allowed.get((opp, pos), (0.0, 0))
         row["pos_raw"] = fpts / n / by_pos[pos] if n and by_pos.get(pos, 0) > 0 else 1.0
@@ -128,6 +145,8 @@ class Tracker:
             self.games[r.id].append({"fp": r.fp, "min": r.min, "missing": gone,
                                      "date": r.date, "opp": r.opp})
             self.team[r.id], self.pos[r.id] = r.team, r.pos
+            self.total[0] += r.fp
+            self.total[1] += r.min
         for (_, opp), rows in day.groupby(["gid", "opp"]):
             self.defense[opp][0] += rows["pts"].sum()
             self.defense[opp][1] += rows["poss"].sum()
@@ -137,9 +156,9 @@ class Tracker:
                 self.allowed[opp, pos][1] += 1
 
 
-def track(logs: pd.DataFrame, before_period: int) -> Tracker:
+def track(logs: pd.DataFrame, before_period: int, last: LastSeason = LastSeason()) -> Tracker:
     """Everything known before the given ESPN day."""
-    tracker = Tracker()
+    tracker = Tracker(last)
     for _, day in logs[logs["period"] < before_period].groupby("period"):
         tracker.add_day(day)
     return tracker
@@ -165,26 +184,39 @@ def slate(tracker: Tracker, players: pd.DataFrame, games: pd.DataFrame,
 
 def project(rows: pd.DataFrame, s: Settings = Settings()) -> pd.DataFrame:
     """Add each step of the formula and the final projection."""
-    f, w = rows.copy(), s.weights
+    f = rows.copy()
+    f["minutes"] = f[f"min_{s.minutes_keep}"]
+    f["rate"] = ((f["sum_fp"] + s.rate_minutes * f["last_rate"])
+                 / (f["sum_min"] + s.rate_minutes))
+    f["baseline"] = f["minutes"] * f["rate"] * TRIM
 
-    def change(kind: str) -> pd.Series:
-        """Missing now, compared with the games the baseline is built from."""
-        return f[f"{kind}_now"] - sum(w[k] * f[f"{kind}_{k}"] for k in WINDOWS)
+    # Missing now, compared with what's been usual lately.
+    star, same, rest = (f[f"{k}_now"] - f[f"{k}_usual"] for k in ("star", "same", "rest"))
+    f["star_change"] = 1 + s.star_strength * star + s.same_position * same
+    f["team_change"] = 1 + s.team_strength * rest
+    f["whos_out"] = (f["star_change"] + f["team_change"] - 1).clip(s.lowest, s.highest)
 
-    f["baseline"] = sum(w[k] * f[k] for k in WINDOWS)
-    f["star_boost"] = 1 + s.star_strength * (change("star") + s.same_position * change("same"))
-    f["team_factor"] = 1 + s.team_strength * change("rest")
-    f["whos_out"] = (f["star_boost"] * f["team_factor"]).clip(s.lowest, s.highest)
-
-    trust = f["pos_games"] / (f["pos_games"] + s.position_caution).clip(lower=1)
-    f["position_def"] = 1 + (f["pos_raw"] - 1) * trust
-    f["defense"] = (s.position_share * f["position_def"]
-                    + (1 - s.position_share) * f["overall_def"])
+    trust = f["pos_games"] / (f["pos_games"] + POSITION_CAUTION)
+    f["position_def"] = 1 + s.position_strength * (f["pos_raw"] - 1) * trust
+    f["rating_def"] = 1 + s.overall_strength * (f["overall_def"] - 1)
+    f["defense"] = f["position_def"] + f["rating_def"] - 1
     f["with_out"] = f["baseline"] * f["whos_out"]
-    f["projection"] = f["with_out"] * f["defense"]
+    f["projection"] = f["baseline"] * (f["whos_out"] + f["defense"] - 1)
 
     usable = f["season"] > 0
     f["trend"] = (f["l7"] / f["season"].where(usable, 1) - 1).where(usable, 0.0)
     f["tag"] = np.select([f["trend"] >= s.hot_cold - 1e-9, f["trend"] <= -s.hot_cold + 1e-9],
                          ["Hot", "Cold"], "Steady")
     return f
+
+
+def matchup(tracker: Tracker, players: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """Ingredients for every game in the schedule given: one row per player per game.
+
+    Later games assume today's injury list still holds.
+    """
+    days = []
+    for (date, _), day in games.groupby(["date", "period"]):
+        rows, _ = slate(tracker, players, day)
+        days.append(rows.assign(date=date))
+    return pd.concat(days, ignore_index=True) if days else pd.DataFrame()

@@ -6,15 +6,15 @@ from __future__ import annotations
 
 import pandas as pd
 
-from .projection import MIN_GAMES, ROTATION_MINUTES, Settings, Tracker, project
+from .projection import MIN_GAMES, ROTATION_MINUTES, LastSeason, Settings, Tracker, project
 
-VERSIONS = {"Season average only": "season", "Your baseline (season, last 15, last 7)": "baseline",
-            "+ who's out": "with_out", "+ defense (full formula)": "projection"}
+VERSIONS = {"Season average only": "season", "Last 7 games only": "l7",
+            "Recent minutes x points per minute": "baseline", "+ who's out": "with_out", "+ defense (full formula)": "projection"}
 
 
-def replay(logs: pd.DataFrame) -> pd.DataFrame:
+def replay(logs: pd.DataFrame, last: LastSeason = LastSeason()) -> pd.DataFrame:
     """Formula ingredients and the real result for each rotation player's game."""
-    tracker, rows = Tracker(), []
+    tracker, rows = Tracker(last), []
     for period, day in logs.groupby("period"):
         rosters, league = tracker.rosters(), tracker.league_average()
         for (_, team), played in day.groupby(["gid", "team"]):

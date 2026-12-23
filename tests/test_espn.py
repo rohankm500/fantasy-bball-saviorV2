@@ -7,7 +7,7 @@ from .fake_espn import COOKIES, DAYS
 
 def test_reads_the_season(fake, monkeypatch):
     monkeypatch.setattr(espn, "PAGE_SIZE", 10)   # so it has to read several pages
-    now = fake.games[-1]["date"] / 1000 + 60     # today's games have only just started
+    now = fake.games[2 * DAYS]["date"] / 1000 + 60     # today's games have only just started
     nba = espn.fetch_nba(fake.season, now)
     assert len(nba.players) == 36
     assert nba.logs["period"].max() == DAYS      # so they are left out
@@ -18,6 +18,13 @@ def test_scoring_uses_league_rules(fake):
     nba = espn.fetch_nba(fake.season)
     logs = espn.score(nba, {"0": 2.0, "999": 50})
     assert (logs["fp"] == logs["pts"] * 2).all()
+
+
+def test_last_season_rates(fake):
+    nba = espn.fetch_nba(fake.season)
+    last = espn.last_season(nba, {"0": 2.0})
+    assert len(last.rates) == 32 and 108 not in last.rates   # no rookies
+    assert last.rates[101] == pytest.approx(1.0) == last.typical
 
 
 def test_league_keeps_only_available_players(fake):

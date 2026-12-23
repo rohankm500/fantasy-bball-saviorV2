@@ -22,14 +22,15 @@ st.sidebar.caption(f"NBA stats from {loaded:%I:%M %p} ET".replace("from 0", "fro
 scoring = mine.scoring if mine else espn.DEFAULT_SCORING
 version = (nba.loaded_at, tuple(sorted(scoring.items())))
 logs = league.remember("logs", version, lambda: espn.score(nba, scoring))
+last = league.remember("last", version, lambda: espn.last_season(nba, scoring))
 settings = formula_test.settings()
 
 # A trades tab goes here next.
-pickups_tab, test_tab = st.tabs(["Daily pickups", "Test the formula"], key="tab",
+pickups_tab, test_tab = st.tabs(["Pickups", "Test the formula"], key="tab",
                                 on_change="rerun")
 with pickups_tab:
-    pickups.render(nba, logs, mine, version, settings)
+    pickups.render(nba, logs, last, mine, version, settings)
 with test_tab:
     formula_test.sliders()
     if test_tab.open:   # slow, so only when someone is looking
-        formula_test.results(logs, version, settings)
+        formula_test.results(logs, last, version, settings)

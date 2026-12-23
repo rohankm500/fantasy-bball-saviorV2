@@ -28,11 +28,12 @@ class FakeEspn:
         today = dt.datetime.now(espn.EASTERN).replace(hour=12, minute=0, second=0, microsecond=0)
         self.season = espn.current_season(today.date())
         self.games = []
-        for d in range(DAYS + 1):   # the last day is today
+        for d in range(DAYS + 3):   # day DAYS is today, then two days to come
             start = today - dt.timedelta(days=DAYS - d)
             order = [1, 2, 3, 4]
             rng.shuffle(order)
-            for home, away in (order[:2], order[2:]):
+            pairs = (order[:2], order[2:]) if d <= DAYS else (order[:2],)   # later: one game
+            for home, away in pairs:
                 self.games.append({"id": 1000 + len(self.games), "scoringPeriodId": d + 1,
                                    "date": int(start.timestamp() * 1000),
                                    "homeProTeamId": home, "awayProTeamId": away})
@@ -44,13 +45,19 @@ class FakeEspn:
                 for g in self.games:
                     if team not in (g["homeProTeamId"], g["awayProTeamId"]):
                         continue
-                    if n == 0 and team == 1 and g["scoringPeriodId"] > DAYS:
+                    if g["scoringPeriodId"] > DAYS + 1 or (
+                            n == 0 and team == 1 and g["scoringPeriodId"] > DAYS):
                         continue
                     pts = max(0, 28 - 2 * n + rng.randint(-5, 5))
                     stats.append({"seasonId": self.season, "statSplitTypeId": 5, "statSourceId": 0,
                                   "externalId": str(g["id"]), "proTeamId": team, "stats": {
                                       "0": pts, "3": 5, "4": 1, "6": 6, "11": 2, "13": pts // 2,
                                       "14": pts, "15": 2, "16": 3, "40": 34 - 2 * n}})
+                if n != 8:   # the last player on each team is a rookie
+                    minutes = 60 * (34 - 2 * n)
+                    stats.append({"seasonId": self.season - 1, "statSplitTypeId": 0,
+                                  "statSourceId": 0, "stats": {
+                                      "0": minutes / 2, "40": minutes, "42": 60}})
                 self.players.append({"id": pid, "status": "ONTEAM" if n < 3 else "FREEAGENT",
                                      "player": {
                     "id": pid, "fullName": f"Player {pid}", "defaultPositionId": n % 5 + 1,

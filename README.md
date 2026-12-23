@@ -1,6 +1,7 @@
 # Fantasy NBA helper
 
-Ranks free agents in your ESPN points league by projected fantasy points for one day.
+Ranks free agents in your ESPN points league by projected fantasy points, for one day or for the
+rest of your matchup.
 Anyone can use it: type in a league ID and it shows that league's free agents.
 
 ## Put it online for free (Streamlit Community Cloud)
@@ -19,15 +20,20 @@ them in memory for your visit, sends them only to ESPN, and never saves them. To
 manager can make the league viewable to the public in ESPN's league settings.
 
 ## The formula
-**Projection = Baseline × Who's out × Defense**
+**Projection = Recent minutes × Points per minute × 0.95 × (1 + Who's out + Defense)**
 
-- **Baseline:** 50% season average, 30% last 15 games, 20% last 7 games. A player is Hot or Cold when
-  their last 7 are at least 15% above or below their season average.
-- **Who's out:** teammates get a boost when a star (top 2 on the team, 28+ minutes) is newly out, and
-  more if they share a position. The rest of the rotation counts the same way, with less weight. A team
-  that's healthier than usual gives a small cut. Limited to -15% and +25%.
-- **Defense:** 60% fantasy points allowed to the position, 40% points allowed per 100 possessions, both
-  against league average. Position numbers are eased toward average early in the season.
+- **Recent minutes:** a weighted average where each older game counts 70% as much as the next one.
+- **Points per minute:** this season's rate, steadied with 200 minutes of last season's. Players with
+  under 15 games last season use the average rate of players rostered in under 50% of leagues.
+- **Who's out:** 0.7 × newly missing star production (top 2 on the team, 28+ minutes), plus 0.6 × the
+  part at the same position, plus 0.8 × the rest of the rotation. "Newly" means compared with who's
+  usually been missing lately. A healthier team than usual gives a cut.
+- **Defense:** 0.7 × fantasy points allowed to the position, plus 1.0 × points allowed per 100
+  possessions, both against league average. Position numbers are eased toward average early on.
+
+**Matchup total** adds up the projection for every game a player has left before the matchup ends
+(Sunday unless you change it). A player is Hot or Cold when their last 7 games are at least 15% above
+or below their season average. That's only a label and doesn't change the projection.
 
 The **Test the formula** tab has sliders for these and shows how each step would have done this season.
 
