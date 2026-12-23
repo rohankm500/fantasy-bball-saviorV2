@@ -44,12 +44,29 @@ def reason(p: dict, absent: list, names: dict[int, str], learned: bool) -> str:
     return text[0].upper() + text[1:] if text else "Close to their usual output"
 
 
-def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
-           version: tuple, settings: Settings) -> None:
+def demo_note(league: League | None) -> None:
     if league is None:
         st.info(f"**Demo:** showing players rostered in under {DEMO_ROSTERED_LIMIT}% of ESPN "
                 "leagues, with standard scoring. Connect your league in the sidebar to see "
                 "your real free agents.")
+
+
+def free_agents(f: pd.DataFrame, league: League | None, wanted: list[str]) -> pd.DataFrame:
+    """Only players who can be picked up, at the positions asked for."""
+    f = f[f["rostered"] < DEMO_ROSTERED_LIMIT] if league is None else f[f["id"].isin(league.status)]
+    return f[[bool(set(e) & set(wanted)) for e in f["eligible"]]] if wanted else f
+
+
+def warnings(p: dict, league: League | None) -> list[str]:
+    notes = ["Day-to-day"] if p["injury"] == "DAY_TO_DAY" else []
+    if league and league.status[p["id"]] == "WAIVERS":
+        notes.append("On waivers")
+    return notes
+
+
+def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
+           version: tuple, settings: Settings) -> None:
+    demo_note(league)
     today = dt.datetime.now(EASTERN).date()
     dates = nba.schedule.loc[nba.schedule["date"] >= today, "date"]
     if dates.empty:
@@ -77,13 +94,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     if rows.empty:
         st.warning("Not enough games have been played yet to project anyone.")
         return
-    f = project(rows, settings)
-    if league is None:
-        f = f[f["rostered"] < DEMO_ROSTERED_LIMIT]
-    else:
-        f = f[f["id"].isin(league.status)]
-    if wanted:
-        f = f[[bool(set(e) & set(wanted)) for e in f["eligible"]]]
+    f = free_agents(project(rows, settings), league, wanted)
     if f.empty:
         st.warning("No free agents match. Try another position or date.")
         return
@@ -94,9 +105,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     tips = {t: g.start for g in games.itertuples() for t in (g.home, g.away)}
 
     def note(p: dict) -> str:
-        notes = ["Day-to-day"] if p["injury"] == "DAY_TO_DAY" else []
-        if league and league.status[p["id"]] == "WAIVERS":
-            notes.append("On waivers")
+        notes = warnings(p, league)
         if tips[p["team"]] <= dt.datetime.now().timestamp():
             notes.append("Game started")
         return "⚠️ " + ", ".join(notes) if notes else ""

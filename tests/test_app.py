@@ -1,5 +1,9 @@
 """Runs the real page against the made-up season."""
+import datetime as dt
+
 from streamlit.testing.v1 import AppTest
+
+from fantasy import espn
 
 from .fake_espn import COOKIES
 
@@ -76,6 +80,40 @@ def test_sliders_change_pickups(fake):
     at.slider(key="f_season").set_value(0)
     at.slider(key="f_l15").set_value(0).run()
     assert not at.exception and table(at)["Projected"].max() != before
+
+
+def open_matchup(fake, league="111"):
+    """Moves today's games to tomorrow and the day after, so there are always some left."""
+    today = dt.datetime.now(espn.EASTERN).date()
+    extra = [g | {"id": g["id"] + 500, "scoringPeriodId": g["scoringPeriodId"] + 2,
+                  "date": g["date"] + 2 * 86400_000} for g in fake.games[-1:]]
+    for g in fake.games[-2:]:
+        g["date"] += 86400_000
+        g["scoringPeriodId"] += 1
+    fake.games += extra
+    at = open_app(league=league)
+    at.session_state["tab"] = "Rest of matchup"
+    at.run()
+    at.date_input(key=f"matchup_end_{today}").set_value(today + dt.timedelta(days=2)).run()
+    assert not at.exception
+    return at
+
+
+def test_rest_of_matchup(fake):
+    at = open_matchup(fake)
+    f = next(d.value for d in at.dataframe if "Matchup total" in d.value)
+    assert f["Matchup total"].is_monotonic_decreasing and len(f) == 24
+    assert set(f["Games left"]) == {1, 2}            # two teams play twice
+    assert (f["Schedule"].str.count(",") + 1 == f["Games left"]).all()
+    assert (abs(f["Per game"] * f["Games left"] - f["Matchup total"]) < 1e-6).all()
+    assert "Player 100" not in set(f["Player"])      # out
+    today = dt.datetime.now(espn.EASTERN).date()
+    end = at.date_input(key=f"matchup_end_{today}")
+    end.set_value(today + dt.timedelta(days=8)).run()
+    f = next(d.value for d in at.dataframe if "Matchup total" in d.value)
+    assert f["Schedule"].str.contains("/").all()     # dates, once it's over a week
+    end.set_value(today).run()
+    assert not at.exception and any("No NBA games are left" in w.value for w in at.warning)
 
 
 def test_espn_down(fake):
