@@ -13,15 +13,5 @@
     "opponent": 1.1819,
     "home": 0.0304,
     "returning": -0.1497
-  },
-  "range": {
-    "low": {
-      "projection": 0.0652,
-      "swing": -1.2638
-    },
-    "high": {
-      "projection": -0.2778,
-      "swing": 1.8517
-    }
   }
 }

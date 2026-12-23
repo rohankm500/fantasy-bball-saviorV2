@@ -32,12 +32,6 @@ def replay(logs: pd.DataFrame, last_season: dict[int, tuple] | None = None) -> p
     return pd.DataFrame(rows)
 
 
-def in_range(rows: pd.DataFrame, settings: Settings) -> float:
-    """How often the real result landed inside the 80% range."""
-    f = project(rows, settings)
-    return float(f["actual"].between(f["low"], f["high"]).mean())
-
-
 def compare(rows: pd.DataFrame, settings: Settings) -> pd.DataFrame:
     f = project(rows, replace(settings, learned=False))
     f["learned"] = project(rows, replace(settings, learned=True))["projection"]

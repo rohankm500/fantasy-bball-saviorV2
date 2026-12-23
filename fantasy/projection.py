@@ -91,7 +91,6 @@ class Tracker:
     def __init__(self, last_season: dict[int, tuple] | None = None) -> None:
         self.last_season = last_season or {}   # player -> games, minutes, fantasy points
         self.total = [0.0, 0.0]                # league fantasy points and minutes
-        self.swings = [0.0, 0.0]   # squared misses from players' averages, and those averages
         self.last_day: dict[int, object] = {}  # team -> date of its latest game
         self.games: dict[int, list[dict]] = defaultdict(list)   # player -> their games
         self.team: dict[int, int] = {}
@@ -148,7 +147,6 @@ class Tracker:
         row["def_rating"], row["league_rating"] = row["overall_def"] * per_poss * 100, per_poss * 100
 
         row["rate"] = self.rate(pid)
-        row["swing"] = self.swings[0] / self.swings[1] if self.swings[1] > 0 else 0.0
         ages = 0.5 ** (np.arange(len(games))[::-1] / RECENT_HALF_LIFE)
         row["recent_min"] = float(ages @ [g["min"] for g in games] / ages.sum())
         allowed = sum(self.allowed.get((opp, p), (0.0, 0))[0] for p in by_pos)
@@ -177,10 +175,6 @@ class Tracker:
             absent = [a for a in rosters.get(team, []) if a.id not in played]
             new += [(r, missing(absent, r.pos, r.id)) for r in rows.itertuples()]
         for r, gone in new:
-            if len(before := self.games[r.id]) >= MIN_GAMES:
-                usual = sum(g["fp"] for g in before) / len(before)
-                self.swings[0] += (r.fp - usual) ** 2
-                self.swings[1] += max(usual, 0.0)
             self.games[r.id].append({"fp": r.fp, "min": r.min, "missing": gone,
                                      "date": r.date, "opp": r.opp})
             self.team[r.id], self.pos[r.id] = r.team, r.pos
@@ -241,13 +235,6 @@ def terms(f: pd.DataFrame) -> pd.DataFrame:
     })[list(TERMS)]
 
 
-def range_parts(f: pd.DataFrame, projection: pd.Series) -> pd.DataFrame:
-    """What the 80% range is built from, in fantasy points. "swing" is how much scores jump
-    around from game to game under the league's own scoring rules."""
-    size = projection.clip(lower=0)
-    return pd.DataFrame({"projection": size, "swing": np.sqrt(size * f["swing"])})
-
-
 def _learned(f: pd.DataFrame, weights: dict[str, float]) -> pd.DataFrame:
     """The same steps as the slider formula, so the page can show either one."""
     t = terms(f)
@@ -271,11 +258,6 @@ def project(rows: pd.DataFrame, s: Settings = Settings()) -> pd.DataFrame:
     """Add each step of the formula and the final projection."""
     f = rows.copy()
     f = _learned(f, LEARNED["weights"]) if s.learned else _sliders(f, s)
-    parts = range_parts(f, f["projection"])
-    for end, w in LEARNED["range"].items():   # "low" and "high"
-        reach = sum(w[k] * parts[k] for k in parts)
-        # The ends never cross the projection, even if scores hardly ever vary.
-        f[end] = f["projection"] + (reach.clip(upper=0) if end == "low" else reach.clip(lower=0))
     usable = f["season"] > 0
     f["trend"] = (f["l7"] / f["season"].where(usable, 1) - 1).where(usable, 0.0)
     f["tag"] = np.select([f["trend"] >= s.hot_cold - 1e-9, f["trend"] <= -s.hot_cold + 1e-9],
