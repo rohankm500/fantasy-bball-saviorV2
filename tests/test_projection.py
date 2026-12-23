@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from fantasy import backtest, espn
-from fantasy.projection import Settings, project, slate, track
+from fantasy.projection import LEARNED, TERMS, Settings, project, slate, track
 
 BASE = dict(gp=20, season=20.0, l15=22.0, l7=25.0, pos_raw=1.0, pos_games=60, overall_def=1.0,
             **{f"{k}_{w}": 0.0 for k in ("star", "same", "rest")
@@ -89,6 +89,46 @@ def test_slate_boosts_teammates_of_an_injured_star():
     assert f.loc[11, "whos_out"] > 1 and f.loc[20, "whos_out"] == 1
 
 
+LEARNED_ROW = BASE | dict(rate=1.0, mpg=20.0, recent_min=30.0, opp_fpts=1.0, home=False,
+                          returning=0.0)
+
+
+def learned(**changes):
+    return project(pd.DataFrame([LEARNED_ROW | changes]), Settings(learned=True)).iloc[0]
+
+
+def test_learned_formula_adds_up_weighted_ingredients(monkeypatch):
+    monkeypatch.setitem(LEARNED, "weights", {
+        "season_minutes": .2, "recent_minutes": .6, "last_15": .1, "star_out": .5,
+        "opponent": 1, "home": .04, "returning": -.2})
+    plain = .2 * 20 + .6 * 30 + .1 * 22               # 24.2; usual output is 25
+    assert learned()["projection"] == pytest.approx(plain)
+    assert learned(star_now=.2)["projection"] == pytest.approx(plain + .5 * .2 * 25)
+    assert learned(star_now=.2, star_l15=.2)["projection"] == pytest.approx(plain)
+    assert learned(opp_fpts=1.1)["projection"] == pytest.approx(plain + 2.5)
+    r = learned(home=True, returning=1.0)
+    assert r["projection"] == pytest.approx(plain + 1 - 5)
+    assert r["with_opponent"] + r["from_home"] + r["from_returning"] == r["projection"]
+
+
+def test_rate_leans_on_last_season():
+    fresh, known = track(small_season(), 7), track(small_season(), 7, {10: (70, 2000, 4000.0)})
+    assert known.rate(10) == pytest.approx((240 + 300 * 2) / (180 + 300))
+    assert fresh.rate(10) == pytest.approx((240 + 100 * 600 / 720) / (180 + 100))
+
+
+def test_recent_minutes_opponent_and_time_off():
+    logs = small_season()
+    logs.loc[(logs["id"] == 10) & (logs["period"] == 6), "min"] = 10.0
+    late = logs[logs["period"] == 6].assign(period=20, date=dt.date(2026, 1, 20), gid="20")
+    t = track(pd.concat([logs, late[late["id"] != 10]]), 21)
+    league = t.league_average()
+    away, steady = t.ingredients(10, 1, 2, [], league), t.ingredients(11, 2, 2, [], league)
+    assert away["returning"] == 1 and steady["returning"] == 0
+    assert away["recent_min"] < away["mpg"] < 30
+    assert steady["opp_fpts"] > 1 > t.ingredients(20, 1, 1, [], league)["opp_fpts"]
+
+
 def test_backtest_never_sees_the_future(fake):
     logs = espn.score(espn.fetch_nba(fake.season), espn.DEFAULT_SCORING)
     cutoff = 15
@@ -97,4 +137,5 @@ def test_backtest_never_sees_the_future(fake):
     keep = lambda f: f[f["period"] <= cutoff].drop(columns="actual").reset_index(drop=True)
     assert len(keep(a)) > 50
     pd.testing.assert_frame_equal(keep(a), keep(b))
-    assert len(backtest.compare(a, Settings())) == 4
+    assert len(backtest.compare(a, Settings())) == 5
+    assert set(LEARNED["weights"]) <= set(TERMS)

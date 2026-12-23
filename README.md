@@ -19,6 +19,22 @@ them in memory for your visit, sends them only to ESPN, and never saves them. To
 manager can make the league viewable to the public in ESPN's league settings.
 
 ## The formula
+The app uses a formula that machine learning wrote from five past seasons. It multiplies each of these
+by a learned weight and adds them up:
+
+- **Minutes:** the player's fantasy points per minute (steadied by last season) times their recent and
+  season minutes. Recent minutes count the most.
+- **Form:** their last 15 games.
+- **Who's out:** a boost when teammates are newly out, and more for a star at the same position.
+- **Opponent:** how many fantasy points the other team usually allows.
+- **Home court**, and a cut for the first game after time off.
+
+The weights are in `fantasy/learned_formula.json`. The model that learns them is in
+[`tests/formula_model`](tests/formula_model), with its [results](tests/formula_model/results.md).
+
+### The original formula
+You can switch back to this one, and adjust it, in the **Test the formula** tab.
+
 **Projection = Baseline × Who's out × Defense**
 
 - **Baseline:** 50% season average, 30% last 15 games, 20% last 7 games. A player is Hot or Cold when
@@ -29,7 +45,7 @@ manager can make the league viewable to the public in ESPN's league settings.
 - **Defense:** 60% fantasy points allowed to the position, 40% points allowed per 100 possessions, both
   against league average. Position numbers are eased toward average early in the season.
 
-The **Test the formula** tab has sliders for these and shows how each step would have done this season.
+The tab also shows how both formulas would have done this season.
 
 ## Run it on your computer
 ```

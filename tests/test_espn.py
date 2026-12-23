@@ -14,6 +14,11 @@ def test_reads_the_season(fake, monkeypatch):
     assert len(nba.logs) == len(nba.stats) == 36 * DAYS
 
 
+def test_reads_last_season(fake):
+    last = espn.score_last_season(espn.fetch_nba(fake.season), {"0": 2.0})
+    assert len(last) == 20 and last[100] == (70, 2000, 2000.0)
+
+
 def test_scoring_uses_league_rules(fake):
     nba = espn.fetch_nba(fake.season)
     logs = espn.score(nba, {"0": 2.0, "999": 50})

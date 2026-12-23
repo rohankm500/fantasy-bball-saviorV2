@@ -21,7 +21,7 @@ def change(x: float) -> str:
     return f"{n:+d}%" if n else "0%"
 
 
-def reason(p: dict, absent: list, names: dict[int, str]) -> str:
+def reason(p: dict, absent: list, names: dict[int, str], learned: bool) -> str:
     """The biggest things moving this projection, in a few words."""
     parts = []
     if abs(p["whos_out"] - 1) >= 0.02:
@@ -34,15 +34,18 @@ def reason(p: dict, absent: list, names: dict[int, str]) -> str:
             parts.append((p["whos_out"], "team healthier than usual" if p["whos_out"] < 1
                           else "more teammates out than usual"))
     if abs(p["defense"] - 1) >= 0.02:
-        parts.append((p["defense"], f"{'soft' if p['defense'] > 1 else 'tough'} matchup for "
-                                    f"{POSITIONS[p['pos']]}s"))
+        parts.append((p["defense"], f"{'soft' if p['defense'] > 1 else 'tough'} matchup"
+                                    + ("" if learned else f" for {POSITIONS[p['pos']]}s")))
+    if learned and p["from_returning"]:
+        parts.append((1 + p["from_returning"] / max(p["baseline"], 1e-9),
+                      "first game back after time off"))
     parts.sort(key=lambda x: -abs(x[0] - 1))
     text = ", ".join(f"{words} ({change(x)})" for x, words in parts)
     return text[0].upper() + text[1:] if text else "Close to their usual output"
 
 
-def render(nba: NbaData, logs: pd.DataFrame, league: League | None, version: tuple,
-           settings: Settings) -> None:
+def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
+           version: tuple, settings: Settings) -> None:
     if league is None:
         st.info(f"**Demo:** showing players rostered in under {DEMO_ROSTERED_LIMIT}% of ESPN "
                 "leagues, with standard scoring. Connect your league in the sidebar to see "
@@ -67,7 +70,7 @@ def render(nba: NbaData, logs: pd.DataFrame, league: League | None, version: tup
         st.caption("This uses today's injury list, so check again on game day.")
 
     period = int(games["period"].iloc[0])
-    tracker = remember("tracker", (*version, period), lambda: track(logs, period))
+    tracker = remember("tracker", (*version, period), lambda: track(logs, period, last_season))
     rows, absent = slate(tracker, nba.players, games)
     if not rows.empty:
         rows = rows[rows["gp"] >= MIN_GAMES]
@@ -102,10 +105,11 @@ def render(nba: NbaData, logs: pd.DataFrame, league: League | None, version: tup
         "Player": f["name"],
         "Projected": f["projection"],
         "Form": f["tag"].map(TAGS),
-        "Why": [reason(p, absent[p["team"]], names) for p in records],
+        "Why": [reason(p, absent[p["team"]], names, settings.learned)
+                for p in records],
         "Heads up": [note(p) for p in records],
         "Team": f["team"].map(TEAMS),
-        "Opponent": [("vs " if p["at_home"] else "@ ") + TEAMS[p["opp"]] for p in records],
+        "Opponent": [("vs " if p["home"] else "@ ") + TEAMS[p["opp"]] for p in records],
         "Pos": f["eligible"].map("/".join),
         "Season avg": f["season"],
     })
@@ -122,10 +126,9 @@ def render(nba: NbaData, logs: pd.DataFrame, league: League | None, version: tup
     math(p, absent[p["team"]], names, tracker, settings)
 
 
-def math(p: dict, absent: list, names: dict, tracker, settings: Settings) -> None:
+def slider_steps(p: dict, settings: Settings) -> list[tuple]:
     w = settings.weights
-    st.subheader(f"{p['name']}: {p['projection']:.1f} projected", anchor=False)
-    st.table(pd.DataFrame([
+    return [
         ("Baseline", f"{p['baseline']:.1f}",
          f"{w['season']:.0%} of season ({p['season']:.1f}) + {w['l15']:.0%} of last 15 "
          f"({p['l15']:.1f}) + {w['l7']:.0%} of last 7 ({p['l7']:.1f})"),
@@ -136,7 +139,32 @@ def math(p: dict, absent: list, names: dict, tracker, settings: Settings) -> Non
          f"{change(p['defense'])}: {settings.position_share:.0%} vs {POSITIONS[p['pos']]}s "
          f"({change(p['position_def'])}) + {1 - settings.position_share:.0%} overall "
          f"({change(p['overall_def'])})"),
-    ], columns=["Step", "Points so far", "How"]).set_index("Step"))
+    ]
+
+
+def learned_steps(p: dict) -> list[tuple]:
+    steps = [
+        ("Minutes and form", f"{p['baseline']:.1f}",
+         f"{p['from_minutes']:.1f} from {p['rate']:.2f} points a minute and their minutes "
+         f"({p['recent_min']:.0f} lately, {p['mpg']:.0f} this season), {p['from_form']:.1f} from "
+         f"recent scoring"),
+        ("Who's out", f"{p['with_out']:.1f}", change(p["whos_out"])),
+        ("Opponent", f"{p['with_opponent']:.1f}",
+         f"{change(p['defense'])}: they allow {change(p['opp_fpts'])} fantasy points "
+         "compared with average")]
+    total = p["with_opponent"]
+    for key, name, how in (("from_home", "Home court", "Playing at home"),
+                           ("from_returning", "Coming back", "First game after time off")):
+        if p[key]:
+            total += p[key]
+            steps.append((name, f"{total:.1f}", f"{how} ({p[key]:+.1f} points)"))
+    return steps
+
+
+def math(p: dict, absent: list, names: dict, tracker, settings: Settings) -> None:
+    steps = learned_steps(p) if settings.learned else slider_steps(p, settings)
+    st.subheader(f"{p['name']}: {p['projection']:.1f} projected", anchor=False)
+    st.table(pd.DataFrame(steps, columns=["Step", "Points so far", "How"]).set_index("Step"))
     out = [f"{names[a.id]}{' (star)' if a.star else ''}" for a in absent if a.id != p["id"]]
     st.markdown(
         f"**Out for {TEAMS[p['team']]}:** {', '.join(out) or 'nobody in the rotation'}  \n"

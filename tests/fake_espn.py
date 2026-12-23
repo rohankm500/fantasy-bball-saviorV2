@@ -40,7 +40,9 @@ class FakeEspn:
         for team in (1, 2, 3, 4):
             for n in range(9):
                 pid = team * 100 + n
-                stats = []
+                stats = [{"seasonId": self.season - 1, "statSplitTypeId": 0, "statSourceId": 0,
+                          "externalId": str(self.season - 1), "proTeamId": 0,
+                          "stats": {"0": 1000, "40": 2000, "42": 70}}] if n < 5 else []
                 for g in self.games:
                     if team not in (g["homeProTeamId"], g["awayProTeamId"]):
                         continue

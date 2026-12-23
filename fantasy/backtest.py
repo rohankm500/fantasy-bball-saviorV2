@@ -4,32 +4,37 @@ One exception: who sat out is taken from the box score, as if injury news was pe
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pandas as pd
 
 from .projection import MIN_GAMES, ROTATION_MINUTES, Settings, Tracker, project
 
 VERSIONS = {"Season average only": "season", "Your baseline (season, last 15, last 7)": "baseline",
-            "+ who's out": "with_out", "+ defense (full formula)": "projection"}
+            "+ who's out": "with_out", "+ defense (your slider formula)": "projection",
+            "Learned formula": "learned"}
 
 
-def replay(logs: pd.DataFrame) -> pd.DataFrame:
+def replay(logs: pd.DataFrame, last_season: dict[int, tuple] | None = None) -> pd.DataFrame:
     """Formula ingredients and the real result for each rotation player's game."""
-    tracker, rows = Tracker(), []
+    tracker, rows = Tracker(last_season), []
     for period, day in logs.groupby("period"):
         rosters, league = tracker.rosters(), tracker.league_average()
         for (_, team), played in day.groupby(["gid", "team"]):
             ids = set(played["id"])
             absent = [a for a in rosters.get(team, []) if a.id not in ids]
             for r in played.itertuples():
-                found = tracker.ingredients(r.id, r.pos, r.opp, absent, league)
+                found = tracker.ingredients(r.id, r.pos, r.opp, absent, league, r.team)
                 if found and found["gp"] >= MIN_GAMES and found["mpg"] >= ROTATION_MINUTES:
-                    rows.append({"period": period, "id": r.id, "actual": r.fp, **found})
+                    rows.append({"period": period, "id": r.id, "actual": r.fp, "home": r.home,
+                                 **found})
         tracker.add_day(day)
     return pd.DataFrame(rows)
 
 
 def compare(rows: pd.DataFrame, settings: Settings) -> pd.DataFrame:
-    f = project(rows, settings)
+    f = project(rows, replace(settings, learned=False))
+    f["learned"] = project(rows, replace(settings, learned=True))["projection"]
     base = (f["season"] - f["actual"]).abs().mean()
     out = []
     for label, column in VERSIONS.items():
