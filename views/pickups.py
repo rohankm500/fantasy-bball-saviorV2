@@ -9,10 +9,10 @@ import streamlit as st
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
 from fantasy.projection import MIN_GAMES, Settings, project, slate, track
 
+from . import player
 from .league import remember
 
 DEMO_ROSTERED_LIMIT = 50
-TAGS = {"Hot": "🔥 Hot", "Cold": "❄️ Cold", "Steady": "Steady"}
 
 
 def change(x: float) -> str:
@@ -113,7 +113,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     table = pd.DataFrame({
         "Player": f["name"],
         "Projected": f["projection"],
-        "Form": f["tag"].map(TAGS),
+        "Form": f["tag"].map(player.TAGS),
         "Why": [reason(p, absent[p["team"]], names, settings.learned)
                 for p in records],
         "Heads up": [note(p) for p in records],
@@ -124,15 +124,15 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     })
     number = st.column_config.NumberColumn(format="%.1f")
     st.caption(f"Projected fantasy points for {day:%A, %B} {day.day} only. "
-               "Select a row to see the math.")
-    picked = st.dataframe(
-        table, hide_index=True, width="stretch", height=430, on_select="rerun",
-        selection_mode="single-row", key=f"table_{day}_{'-'.join(wanted or [])}",
-        column_config={"Projected": number, "Season avg": number,
-                       "Why": st.column_config.TextColumn(width="large"),
-                       "Heads up": st.column_config.TextColumn(width="medium")}).selection.rows
-    p = records[picked[0] if picked and picked[0] < len(records) else 0]
-    math(p, absent[p["team"]], names, tracker, settings)
+               "Click a player's name to see the math.")
+    row = player.table(table, f"table_{day}_{'-'.join(wanted or [])}", {
+        "Projected": number, "Season avg": number,
+        "Why": st.column_config.TextColumn(width="large"),
+        "Heads up": st.column_config.TextColumn(width="medium")})
+    if row is not None:
+        p = records[row]
+        player.popup(p, f"{p['projection']:.1f} projected",
+                     lambda: math(p, absent[p["team"]], names, tracker, settings))
 
 
 def slider_steps(p: dict, settings: Settings) -> list[tuple]:
@@ -172,7 +172,6 @@ def learned_steps(p: dict) -> list[tuple]:
 
 def math(p: dict, absent: list, names: dict, tracker, settings: Settings) -> None:
     steps = learned_steps(p) if settings.learned else slider_steps(p, settings)
-    st.subheader(f"{p['name']}: {p['projection']:.1f} projected", anchor=False)
     st.table(pd.DataFrame(steps, columns=["Step", "Points so far", "How"]).set_index("Step"))
     out = [f"{names[a.id]}{' (star)' if a.star else ''}" for a in absent if a.id != p["id"]]
     st.markdown(
