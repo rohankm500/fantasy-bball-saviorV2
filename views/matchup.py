@@ -10,8 +10,9 @@ import streamlit as st
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
 from fantasy.projection import Settings, track, upcoming
 
+from . import player
 from .league import remember
-from .pickups import TAGS, change, demo_note, free_agents, warnings
+from .pickups import change, demo_note, free_agents, warnings
 
 LONGEST_MATCHUP = 21   # days
 
@@ -68,7 +69,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         "Per game": (best["sum"] / best["size"]).to_numpy(),
         "Schedule": [", ".join(f"{day(g['date'], end, today)} {opponent(g)}" for g in gs)
                      for gs in players],
-        "Form": [TAGS[p["tag"]] for p in firsts],
+        "Form": [player.TAGS[p["tag"]] for p in firsts],
         "Heads up": ["⚠️ " + ", ".join(n) if (n := warnings(p, league)) else "" for p in firsts],
         "Team": [TEAMS[p["team"]] for p in firsts],
         "Pos": ["/".join(p["eligible"]) for p in firsts],
@@ -76,20 +77,19 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     })
     number = st.column_config.NumberColumn(format="%.1f")
     st.caption(f"Projected fantasy points from now through {end:%A, %B} {end.day}, not counting "
-               "games that have already started. Select a row to see each game.")
-    picked = st.dataframe(
-        table, hide_index=True, width="stretch", height=430, on_select="rerun",
-        selection_mode="single-row", key=f"matchup_{end}_{'-'.join(wanted or [])}",
-        column_config={"Matchup total": number, "Per game": number, "Season avg": number,
-                       "Schedule": st.column_config.TextColumn(width="large")}).selection.rows
-    row = picked[0] if picked and picked[0] < len(players) else 0
-    total = best["sum"].iloc[row]
-    st.subheader(f"{firsts[row]['name']}: {total:.1f} over {len(players[row])} "
-                 f"game{'s' if len(players[row]) != 1 else ''}", anchor=False)
+               "games that have already started. Click a player's name to see each game.")
+    row = player.table(table, f"matchup_{end}_{'-'.join(wanted or [])}", {
+        "Matchup total": number, "Per game": number, "Season avg": number,
+        "Schedule": st.column_config.TextColumn(width="large")})
+    if row is not None:
+        count = len(players[row])
+        player.popup(firsts[row], f"{best['sum'].iloc[row]:.1f} over {count} "
+                                  f"game{'s' if count != 1 else ''}",
+                     lambda: each_game(players[row]))
+
+
+def each_game(games: list[dict]) -> None:
     st.table(pd.DataFrame([
-        {"Game": f"{g['date']:%A} {g['date'].month}/{g['date'].day} {opponent(g)}", "Projected": f"{g['projection']:.1f}",
-         "Matchup": change(g["defense"]), "Who's out": change(g["whos_out"])}
-        for g in players[row]]).set_index("Game"))
-    st.caption("This assumes injuries stay as they are today and that you can start the player in "
-               "every game. If your lineup is already full on a day, that game won't help you. "
-               "Players listed as out aren't shown, even if they could be back this week.")
+        {"Game": f"{g['date']:%A} {g['date'].month}/{g['date'].day} {opponent(g)}",
+         "Projected": f"{g['projection']:.1f}", "Matchup": change(g["defense"]),
+         "Who's out": change(g["whos_out"])} for g in games]).set_index("Game"))

@@ -116,6 +116,33 @@ def test_rest_of_matchup(fake):
     assert not at.exception and any("No NBA games are left" in w.value for w in at.warning)
 
 
+def click_name(at, key, row):
+    """What clicking a player's name does. The test tool can't click inside a table."""
+    at.session_state["clicked"] = (key, row)
+    at.run()
+    assert not at.exception
+    return [m.value for m in at.markdown]
+
+
+def test_player_popup(fake):
+    today = dt.datetime.now(espn.EASTERN).date()
+    at = open_app(league="111")
+    streak = lambda text: any(m.endswith(" streak") for m in text)
+    assert not streak([m.value for m in at.markdown])        # nothing until a name is clicked
+    text = click_name(at, f"table_{today}_", 1)
+    assert streak(text) and any("Last 7 games" in m for m in text)
+    at.run()
+    assert not streak([m.value for m in at.markdown])        # and it doesn't come back by itself
+
+
+def test_matchup_popup(fake):
+    at = open_matchup(fake)
+    end = dt.datetime.now(espn.EASTERN).date() + dt.timedelta(days=2)
+    assert any(m.endswith(" streak") for m in click_name(at, f"matchup_{end}_", 0))
+    assert len(at.table[0].value) == 2                       # one line per game
+    assert not any("This assumes injuries" in c.value for c in at.caption)
+
+
 def test_espn_down(fake):
     fake.down = True
     assert "Couldn't reach ESPN" in open_app().error[0].value
