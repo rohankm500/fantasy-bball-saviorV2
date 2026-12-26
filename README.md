@@ -1,8 +1,14 @@
 # Fantasy NBA helper
 
-Ranks free agents in your ESPN points league by projected fantasy points for one day.
-The **Rest of matchup** tab does the same for every game left in your matchup, so players with more
-games get credit for them. Anyone can use it: type in a league ID and it shows that league's free agents.
+Helps you win an ESPN points league. Anyone can use it: type in a league ID, then pick your team.
+
+- **Daily pickups:** free agents ranked by projected fantasy points for one day, and how many points
+  each would add to your lineup. If your lineup is already full of better players, that's 0.
+- **Rest of matchup:** the same for every game left in your matchup, so players with more games get
+  credit for them.
+- **My team:** who to add and who to drop, in order, plus your best lineup for each day.
+- **Trades:** what a trade does to both teams' lineups for the rest of the season.
+- **Test the formula:** how good the projections have been, and sliders to try your own.
 
 ## Put it online for free (Streamlit Community Cloud)
 1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
@@ -28,10 +34,21 @@ by a learned weight and adds them up:
 - **Form:** their last 15 games.
 - **Who's out:** a boost when teammates are newly out, and more for a star at the same position.
 - **Opponent:** how many fantasy points the other team usually allows.
+- **Starting:** a small boost for a player who just moved into the starting lineup.
 - **Home court**, and a cut for the first game after time off.
 
 The weights are in `fantasy/learned_formula.json`. The model that learns them is in
 [`tests/formula_model`](tests/formula_model), with its [results](tests/formula_model/results.md).
+
+### Injuries
+Each projection is multiplied by the player's chance to play: 90% if the news says probable, 50% for
+questionable, 15% for doubtful and 60% for plain day-to-day. Players who are out count as 0 until the
+day ESPN expects them back. These percentages are starting guesses, in `fantasy/injuries.py`. The track
+record shows how often each group really plays, so they can be corrected.
+
+### Trades
+Trades use a typical game: points per minute times 70% season minutes and 30% recent minutes. In past
+seasons that was closer to a player's rest-of-season average than their season average was.
 
 ### The original formula
 You can switch back to this one, and adjust it, in the **Test the formula** tab.
@@ -48,6 +65,10 @@ You can switch back to this one, and adjust it, in the **Test the formula** tab.
 
 The tab also shows how both formulas would have done this season.
 
+## Track record
+The [`track_record`](track_record) folder has every real guess, saved before the games and checked
+the next day, plus every test of the formula on past seasons. GitHub updates it twice a day.
+
 ## Run it on your computer
 ```
 python3 -m venv .venv
@@ -55,7 +76,8 @@ python3 -m venv .venv
 .venv/bin/streamlit run app.py
 ```
 
-Tests: `.venv/bin/pip install pytest`, then `.venv/bin/python -m pytest`.
+Tests: `.venv/bin/pip install pytest`, then `.venv/bin/python -m pytest`. GitHub also runs them on every
+pull request.
 
 ## Good to know
 ESPN's feeds are unofficial and could change without notice. If the app stops loading data,

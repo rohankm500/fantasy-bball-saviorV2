@@ -152,3 +152,70 @@ def test_no_games_today(fake):
     for g in fake.games[-2:]:
         g["date"] += 86400_000
     assert "No NBA games" in open_app().warning[0].value
+
+
+def test_picking_a_team(fake):
+    at = open_app(league="111", team="1")
+    assert at.selectbox(key="team").value == 1 and at.query_params["team"] in ("1", ["1"])
+    assert "Adds to your lineup" not in table(open_app(league="111"))
+    assert open_app(league="111", team="99").selectbox(key="team").value is None
+    assert open_app(league="111", team="x").selectbox(key="team").value is None
+    press(at, "Use a different league").click().run()
+    assert "team" not in at.session_state and "team" not in at.query_params
+
+
+def open_tab(at, name):
+    at.session_state["tab"] = name
+    at.run()
+    assert not at.exception
+    return at
+
+
+def test_my_team(fake):
+    assert any("pick your team" in i.value for i in open_tab(open_matchup(fake), "My team").info)
+    at = open_app(league="111", team="1")
+    today = dt.datetime.now(espn.EASTERN).date()
+    open_tab(at, "My team")
+    at.date_input(key=f"team_end_{today}").set_value(today + dt.timedelta(days=2)).run()
+    assert not at.exception
+    names = at.multiselect(key="keep_1").options
+    assert "Player 200" not in names and "Player 100" not in names   # undroppable, and on IR
+    at.multiselect(key="keep_1").set_value([]).run()
+    assert not at.exception
+    moves = next(d.value for d in at.dataframe if "Drop" in d.value)
+    assert (moves["Points gained"] >= 1).all()
+    assert not {"Player 100", "Player 200"} & set(moves["Drop"])
+    lineup = next(d.value for d in at.dataframe if "Slot" in d.value)
+    assert (lineup["Slot"] != "Bench").sum() <= 4
+
+
+def test_trades(fake):
+    at = open_tab(open_matchup(fake), "Trades")                      # no team picked
+    at.multiselect(key="give_any").set_value([101])
+    at.multiselect(key="get_any").set_value([300]).run()
+    assert not at.exception
+    f = next(d.value for d in at.dataframe if "Side" in d.value)
+    assert list(f["Player"]) == ["Player 101", "Player 300"]
+    assert f["Per game"][1] > f["Per game"][0] > 0
+    at = open_tab(open_app(league="111", team="1"), "Trades")
+    at.multiselect(key="give_1").set_value([102, 202])
+    at.multiselect(key="get_2").set_value([300]).run()
+    assert not at.exception
+    text = [m.value for m in at.markdown]
+    assert any(t.startswith("**You:** better") for t in text)
+    assert any(t.startswith("**Squad 2:**") for t in text)
+    assert any("you would pick up" in c.value and "Squad 2 would drop" in c.value
+               for c in at.caption)
+
+
+def test_day_to_day_lowers_the_projection(fake):
+    before = table(open_app(league="111")).set_index("Player")["Projected"]["Player 205"]
+    fake.injure(205, "DAY_TO_DAY", "Listed as questionable.")
+    f = table(refreshed(fake)).set_index("Player").loc["Player 205"]
+    assert abs(f["Projected"] - before / 2) < .01 and "Questionable (50% to play)" in f["Heads up"]
+
+
+def refreshed(fake):
+    import streamlit as st
+    st.cache_resource.clear()
+    return open_app(league="111")

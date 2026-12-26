@@ -4,14 +4,16 @@
     2026
   ],
   "weights": {
-    "season_minutes": 0.1551,
-    "recent_minutes": 0.591,
-    "last_15": 0.2067,
-    "star_out": 0.5055,
-    "star_out_same_position": 0.6752,
-    "others_out": 0.504,
-    "opponent": 1.1819,
-    "home": 0.0304,
-    "returning": -0.1497
+    "season_minutes": 0.2562,
+    "recent_minutes": 0.475,
+    "last_15": 0.1542,
+    "last_7": 0.0669,
+    "star_out": 0.506,
+    "star_out_same_position": 0.6363,
+    "others_out": 0.4963,
+    "opponent": 1.1801,
+    "home": 0.031,
+    "returning": -0.1615,
+    "new_starter": 0.0703
   }
 }

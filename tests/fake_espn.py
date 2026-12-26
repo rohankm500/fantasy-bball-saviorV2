@@ -25,6 +25,7 @@ class FakeEspn:
     def __init__(self):
         rng = random.Random(1)
         self.calls, self.down = [], False
+        self.injuries = []   # see injure()
         today = dt.datetime.now(espn.EASTERN).replace(hour=12, minute=0, second=0, microsecond=0)
         self.season = espn.current_season(today.date())
         self.games = []
@@ -52,19 +53,29 @@ class FakeEspn:
                     stats.append({"seasonId": self.season, "statSplitTypeId": 5, "statSourceId": 0,
                                   "externalId": str(g["id"]), "proTeamId": team, "stats": {
                                       "0": pts, "3": 5, "4": 1, "6": 6, "11": 2, "13": pts // 2,
-                                      "14": pts, "15": 2, "16": 3, "40": 34 - 2 * n}})
+                                      "14": pts, "15": 2, "16": 3, "40": 34 - 2 * n, "41": int(n < 5)}})
                 self.players.append({"id": pid, "status": "ONTEAM" if n < 3 else "FREEAGENT",
                                      "player": {
                     "id": pid, "fullName": f"Player {pid}", "defaultPositionId": n % 5 + 1,
-                    "eligibleSlots": [n % 5, 11], "proTeamId": team,
+                    "eligibleSlots": [n % 5, 11, 12, 13], "proTeamId": team,
                     "injuryStatus": "OUT" if pid == 100 else "ACTIVE",
                     "ownership": {"percentOwned": 95 - 10 * n}, "stats": stats}})
+
+    def injure(self, pid, status, comment="", returns=None):
+        """Give a player an injury, and ESPN news about it."""
+        p = next(p for p in self.players if p["id"] == pid)
+        p["player"]["injuryStatus"] = status
+        self.injuries.append({
+            "shortComment": comment, "details": {"returnDate": returns and str(returns)},
+            "athlete": {"links": [{"href": f"https://www.espn.com/nba/player/_/id/{pid}/x"}]}})
 
     def get(self, url, params, headers, cookies, timeout, allow_redirects):
         self.calls.append({"url": url, "params": params, "cookies": cookies,
                            "redirects": allow_redirects})
         if self.down:
             raise espn.requests.ConnectionError("down")
+        if url == espn.INJURIES:
+            return Reply({"injuries": [{"injuries": self.injuries}]})
         if params["view"] == "proTeamSchedules_wl":
             days = {}
             for g in self.games:
@@ -78,7 +89,15 @@ class FakeEspn:
         if params["view"] == "mSettings":
             kind = "H2H_CATEGORY" if league == "333" else "H2H_POINTS"
             return Reply({"settings": {"name": f"League {league}", "scoringSettings": {
-                "scoringType": kind, "scoringItems": [{"statId": 0, "points": 2.0}]}}})
+                "scoringType": kind, "scoringItems": [{"statId": 0, "points": 2.0}]},
+                "rosterSettings": {"lineupSlotCounts": {
+                    "0": 1, "1": 1, "2": 1, "11": 1, "12": 2, "13": 1}}}})
+        if params["view"] == ["mTeam", "mRoster"]:
+            # Fantasy team 1 has players 100-102 and 200-202, team 2 has 300-302 and 400-402.
+            return Reply({"teams": [{"id": i, "name": f"Squad {i}", "roster": {"entries": [
+                {"playerId": t * 100 + n, "lineupSlotId": 13 if t * 100 + n == 100 else 12,
+                 "playerPoolEntry": {"player": {"droppable": t * 100 + n != 200}}}
+                for t in teams for n in range(3)]}} for i, teams in ((1, (1, 2)), (2, (3, 4)))]})
         f = json.loads(headers["X-Fantasy-Filter"])["players"]
         want = f.get("filterStatus", {}).get("value")
         found = [p for p in self.players if not want or p["status"] in want]

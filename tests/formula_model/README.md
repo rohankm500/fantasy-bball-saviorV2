@@ -23,6 +23,9 @@ Once a season is enough, after the last game. The first run downloads past seaso
 
 The app and the model share that code, so the formula works the same in both.
 
+Every run also saves a dated copy of the results in `track_record/formula_tests/`. Ideas that have
+already been tried are written up there too.
+
 ## Good to know
 - The decision trees are there for comparison. They're a little more accurate, but can't be written as
   a formula, so the app doesn't use them.

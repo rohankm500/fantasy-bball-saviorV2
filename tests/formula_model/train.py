@@ -35,6 +35,7 @@ from fantasy.projection import TERMS, project, terms  # noqa: E402
 
 FORMULA_FILE = ROOT / "fantasy" / "learned_formula.json"
 DATA = HERE / "data"
+HISTORY = ROOT / "track_record" / "formula_tests"   # a dated copy of every test
 TRAIN_SEASONS = 5
 CHECK_SEASONS = 3        # how many finished seasons to judge ingredients on
 WORTH_KEEPING = 0.001    # an ingredient must lower the average miss by this much
@@ -49,7 +50,9 @@ def download(season: int, current: int) -> espn.NbaData:
     """Finished seasons never change, so they are kept on disk."""
     file = DATA / f"{season}.pkl"
     if season < current and file.exists():
-        return pickle.loads(file.read_bytes())
+        saved = pickle.loads(file.read_bytes())
+        if "start" in saved.logs:   # older downloads don't say who started
+            return saved
     nba = espn.fetch_nba(season)
     if season < current:
         DATA.mkdir(exist_ok=True)
@@ -181,7 +184,7 @@ def main() -> None:
     lines = [
         "# Results", "", f"Made by `train.py` on {today}. Don't edit by hand.", "",
         "Each season was predicted by a model that only learned from earlier seasons."
-        + (f" {label(current)} (so far) also had no part in choosing the ingredients."
+        + (f" {label(current)} (so far) also had no part in the automatic choice of ingredients."
            if current in tested else ""), "",
         "- **Average miss:** fantasy points away from the real result. Lower is better.",
         f"- **Pickups:** the same, for players averaging under {PICKUP_LIMIT}.",
@@ -200,6 +203,8 @@ def main() -> None:
         f"learned formula {miss(other, apply(other, carried)):.2f}. "
         "The weights came from standard scoring and earlier seasons.", ""]
     (HERE / "results.md").write_text("\n".join(lines))
+    HISTORY.mkdir(parents=True, exist_ok=True)
+    (HISTORY / f"{today}.md").write_text("\n".join(lines))
     print("\n".join(lines))
     if not wins:
         print("Not saved: it didn't beat the original formula in every season.")

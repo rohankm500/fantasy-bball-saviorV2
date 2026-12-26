@@ -13,7 +13,10 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
+from .injuries import news_word
+
 BASE = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{season}"
+INJURIES = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
 POINTS_DEFAULTS = "/segments/0/leaguedefaults/2"
 EASTERN = ZoneInfo("America/New_York")
 TIMEOUT = 30
@@ -22,6 +25,7 @@ GAME_SECONDS = 4 * 3600   # a box score is only used once the game is surely ove
 
 POSITIONS = {1: "PG", 2: "SG", 3: "SF", 4: "PF", 5: "C"}
 SLOTS = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C"}
+BENCH, INJURED = 12, 13   # lineup slots that don't score
 TEAMS = {
     0: "FA", 1: "ATL", 2: "BOS", 3: "NOP", 4: "CHI", 5: "CLE", 6: "DAL", 7: "DEN",
     8: "DET", 9: "GSW", 10: "HOU", 11: "IND", 12: "LAC", 13: "LAL", 14: "MIA",
@@ -31,7 +35,7 @@ TEAMS = {
 }
 # ESPN's stat ids
 PTS, BLK, STL, AST, OREB, REB, TO = "0", "1", "2", "3", "4", "6", "11"
-FGM, FGA, FTM, FTA, TPM, MIN, GP = "13", "14", "15", "16", "17", "40", "42"
+FGM, FGA, FTM, FTA, TPM, START, MIN, GP = "13", "14", "15", "16", "17", "41", "40", "42"
 DEFAULT_SCORING = {PTS: 1, REB: 1, AST: 2, STL: 4, BLK: 4, TO: -2,
                    FGM: 2, FGA: -1, FTM: 1, FTA: -1, TPM: 1}
 
@@ -63,10 +67,40 @@ class Login:
 
 
 @dataclass(frozen=True)
+class Spot:
+    id: int
+    slot: int
+    droppable: bool = True
+
+
+@dataclass(frozen=True)
+class Team:
+    name: str
+    spots: tuple[Spot, ...]
+
+    @property
+    def active(self) -> list[Spot]:
+        """Everyone not on injured reserve."""
+        return [s for s in self.spots if s.slot != INJURED]
+
+
+@dataclass(frozen=True)
 class League:
     name: str
     scoring: dict[str, float]
     status: dict[int, str]   # player id -> FREEAGENT or WAIVERS
+    teams: dict[int, Team] = field(default_factory=dict)
+    slots: dict[int, int] = field(default_factory=dict)   # lineup slot -> how many
+    last_period: int | None = None   # the ESPN day the fantasy season ends
+
+    @property
+    def starters(self) -> dict[int, int]:
+        return {s: n for s, n in self.slots.items() if s not in (BENCH, INJURED) and n > 0}
+
+    @property
+    def roster_size(self) -> int:
+        """Without injured reserve."""
+        return sum(n for s, n in self.slots.items() if s != INJURED)
 
 
 @dataclass(frozen=True)
@@ -86,7 +120,7 @@ def current_season(today: dt.date) -> int:
     return today.year + 1 if today.month >= 8 else today.year
 
 
-def _get(season: int, path: str, view: str, login: Login | None = None,
+def _get(season: int, path: str, view: str | list[str], login: Login | None = None,
          player_filter: dict | None = None) -> dict:
     headers = {"X-Fantasy-Filter": json.dumps({"players": player_filter})} if player_filter else {}
     cookies = {"espn_s2": login.espn_s2, "SWID": login.swid} if login and login.espn_s2 else {}
@@ -138,11 +172,30 @@ def fetch_schedule(season: int) -> pd.DataFrame:
     } for gid, g in games.items()]).sort_values(["period", "gid"]).reset_index(drop=True)
 
 
+def fetch_injuries() -> dict[int, dict]:
+    """Injury news by player id. It's a bonus, so the app carries on without it."""
+    try:
+        r = requests.get(INJURIES, params={}, headers={}, cookies={}, timeout=TIMEOUT,
+                         allow_redirects=False)
+        news = {}
+        for item in (i for team in r.json()["injuries"] for i in team["injuries"]):
+            links = " ".join(x.get("href", "") for x in item["athlete"].get("links", []))
+            if found := re.search(r"/id/(\d+)", links):
+                date = (item.get("details") or {}).get("returnDate")
+                news[int(found[1])] = {
+                    "word": news_word(item.get("shortComment", "")),
+                    "returns": dt.date.fromisoformat(date) if date else None}
+        return news
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def fetch_nba(season: int, now: float | None = None) -> NbaData:
     now = now or time.time()
     schedule = fetch_schedule(season)
     games = schedule.set_index("gid").to_dict("index")
     players, logs, stats, last = {}, [], [], {}
+    injuries = fetch_injuries()
     for entry in _all_players(season, POINTS_DEFAULTS):
         p = entry["player"]
         pid, pos = p["id"], p.get("defaultPositionId")
@@ -152,6 +205,8 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
             "id": pid, "name": p["fullName"], "pos": pos,
             "eligible": [SLOTS[s] for s in p.get("eligibleSlots", []) if s in SLOTS]
                         or [POSITIONS[pos]],
+            "slots": tuple(p.get("eligibleSlots", [])),
+            **injuries.get(pid, {"word": "", "returns": None}),
             "team": p.get("proTeamId", 0), "injury": p.get("injuryStatus") or "ACTIVE",
             "rostered": p.get("ownership", {}).get("percentOwned", 0.0)}
         seen = set()
@@ -174,14 +229,15 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
             logs.append({"id": pid, "name": p["fullName"], "pos": pos, "gid": gid,
                          "period": g["period"], "date": g["date"], "team": team,
                          "opp": g["away"] if team == g["home"] else g["home"],
-                         "home": team == g["home"], "min": box[MIN], "pts": box.get(PTS, 0),
+                         "home": team == g["home"], "min": box[MIN], "start": float(box.get(START, 0) > 0),
+                         "pts": box.get(PTS, 0),
                          "poss": (box.get(FGA, 0) + 0.44 * box.get(FTA, 0)
                                   - box.get(OREB, 0) + box.get(TO, 0))})
             stats.append(box)
     if not players:
         raise EspnError("ESPN returned no players. Try again shortly.")
     columns = ["id", "name", "pos", "gid", "period", "date", "team", "opp", "home",
-               "min", "pts", "poss"]
+               "min", "start", "pts", "poss"]
     return NbaData(season, schedule, pd.DataFrame(list(players.values())),
                    pd.DataFrame(logs, columns=columns),
                    pd.DataFrame(stats).fillna(0).astype("float32"),
@@ -190,7 +246,8 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
 
 def fetch_league(season: int, login: Login) -> League:
     path = f"/segments/0/leagues/{login.league_id}"
-    settings = _get(season, path, "mSettings", login)["settings"]
+    about = _get(season, path, "mSettings", login)
+    settings = about["settings"]
     rules = settings["scoringSettings"]
     if "POINTS" not in rules.get("scoringType", ""):
         raise EspnError("This is a category league. The app only works with points leagues.")
@@ -198,7 +255,15 @@ def fetch_league(season: int, login: Login) -> League:
     status = {e["id"]: e.get("status", "FREEAGENT") for e in _all_players(
         season, path, login, filterStatus={"value": ["FREEAGENT", "WAIVERS"]})
         if e.get("status") in ("FREEAGENT", "WAIVERS")}
-    return League(settings.get("name") or "Your league", scoring, status)
+    teams = {t["id"]: Team(t.get("name") or f"Team {t['id']}", tuple(
+        Spot(e["playerId"], e["lineupSlotId"],
+             e.get("playerPoolEntry", {}).get("player", {}).get("droppable", True))
+        for e in t.get("roster", {}).get("entries", [])))
+        for t in _get(season, path, ["mTeam", "mRoster"], login).get("teams", [])}
+    slots = settings.get("rosterSettings", {}).get("lineupSlotCounts", {})
+    return League(settings.get("name") or "Your league", scoring, status, teams,
+                  {int(s): n for s, n in slots.items()},
+                  about.get("status", {}).get("finalScoringPeriod"))
 
 
 def _points(stats: pd.DataFrame, scoring: dict[str, float]):

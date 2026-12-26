@@ -9,8 +9,10 @@ import streamlit as st
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
 from fantasy.projection import MIN_GAMES, Settings, project, slate, track
 
+from fantasy.team import Planner
+
 from . import player
-from .league import remember
+from .league import fits, remember, slots_left
 
 DEMO_ROSTERED_LIMIT = 50
 
@@ -58,14 +60,25 @@ def free_agents(f: pd.DataFrame, league: League | None, wanted: list[str]) -> pd
 
 
 def warnings(p: dict, league: League | None) -> list[str]:
-    notes = ["Day-to-day"] if p["injury"] == "DAY_TO_DAY" else []
+    notes = [note[3:]] if (note := player.chance_note(p)) else []   # without the ⚠️
     if league and league.status[p["id"]] == "WAIVERS":
         notes.append("On waivers")
     return notes
 
 
+def lineup_gain(nba: NbaData, league: League, team_id: int, f: pd.DataFrame, day: dt.date,
+                ids: list[int]) -> list[float]:
+    """Points each player would add to your best lineup that day, before dropping anyone."""
+    team = league.teams[team_id]
+    planner = Planner({day: dict(zip(f["id"], f["expected"]))}, fits(nba),
+                      slots_left(nba, league, team, day))
+    roster = {s.id for s in team.active}
+    now = planner.on(day, roster)
+    return [planner.on(day, roster | {pid}) - now for pid in ids]
+
+
 def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
-           version: tuple, settings: Settings) -> None:
+           team_id: int | None, version: tuple, settings: Settings) -> None:
     demo_note(league)
     today = dt.datetime.now(EASTERN).date()
     dates = nba.schedule.loc[nba.schedule["date"] >= today, "date"]
@@ -84,21 +97,22 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
                       if len(later) else ""))
         return
     if day > today:
-        st.caption("This uses today's injury list, so check again on game day.")
+        st.caption("This uses today's injury news, so check again on game day.")
 
     period = int(games["period"].iloc[0])
     tracker = remember("tracker", (*version, period), lambda: track(logs, period, last_season))
-    rows, absent = slate(tracker, nba.players, games)
+    rows, absent = slate(tracker, nba.players, games, today)
     if not rows.empty:
         rows = rows[rows["gp"] >= MIN_GAMES]
     if rows.empty:
         st.warning("Not enough games have been played yet to project anyone.")
         return
-    f = free_agents(project(rows, settings), league, wanted)
+    everyone = project(rows, settings)
+    f = free_agents(everyone, league, wanted)
     if f.empty:
         st.warning("No free agents match. Try another position or date.")
         return
-    f = f.sort_values("projection", ascending=False).head(50).reset_index(drop=True)
+    f = f.sort_values("expected", ascending=False).head(50).reset_index(drop=True)
 
     names = dict(zip(nba.players["id"], nba.players["name"]))
     records = f.to_dict("records")
@@ -112,7 +126,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
 
     table = pd.DataFrame({
         "Player": f["name"],
-        "Projected": f["projection"],
+        "Projected": f["expected"],
         "Form": f["tag"].map(player.TAGS),
         "Why": [reason(p, absent[p["team"]], names, settings.learned)
                 for p in records],
@@ -122,16 +136,28 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         "Pos": f["eligible"].map("/".join),
         "Season avg": f["season"],
     })
+    if league and team_id in league.teams:
+        now = dt.datetime.now().timestamp()
+        yours = everyone[everyone["team"].map(tips) > now]      # games still to come
+        gains = lineup_gain(nba, league, team_id, yours, day, list(f["id"]))
+        late = [tips[p["team"]] <= now or (day == today and league.status[p["id"]] == "WAIVERS")
+                for p in records]
+        table.insert(2, "Adds to your lineup", [None if x else g for x, g in zip(late, gains)])
+        if f["id"].size and not any(g > 0 for g in gains):
+            st.info("Your lineup is already better than any pickup for this day.")
     number = st.column_config.NumberColumn(format="%.1f")
     st.caption(f"Projected fantasy points for {day:%A, %B} {day.day} only. "
                "Click a player's name to see the math.")
     row = player.table(table, f"table_{day}_{'-'.join(wanted or [])}", {
         "Projected": number, "Season avg": number,
+        "Adds to your lineup": st.column_config.NumberColumn(
+            format="%+.1f", help="Extra points for your best lineup that day. 0 means they'd sit "
+                                 "on your bench."),
         "Why": st.column_config.TextColumn(width="large"),
         "Heads up": st.column_config.TextColumn(width="medium")})
     if row is not None:
         p = records[row]
-        player.popup(p, f"{p['projection']:.1f} projected",
+        player.popup(p, f"{p['expected']:.1f} projected",
                      lambda: math(p, absent[p["team"]], names, tracker, settings))
 
 
@@ -156,7 +182,9 @@ def learned_steps(p: dict) -> list[tuple]:
         ("Minutes and form", f"{p['baseline']:.1f}",
          f"{p['from_minutes']:.1f} from {p['rate']:.2f} points a minute and their minutes "
          f"({p['recent_min']:.0f} lately, {p['mpg']:.0f} this season), {p['from_form']:.1f} from "
-         f"recent scoring"),
+         f"recent scoring"
+         + (f", {p['from_starting']:+.1f} from a change in starting" if
+            abs(p["from_starting"]) >= 0.05 else "")),
         ("Who's out", f"{p['with_out']:.1f}", change(p["whos_out"])),
         ("Opponent", f"{p['with_opponent']:.1f}",
          f"{change(p['defense'])}: they allow {change(p['opp_fpts'])} fantasy points "
@@ -172,6 +200,8 @@ def learned_steps(p: dict) -> list[tuple]:
 
 def math(p: dict, absent: list, names: dict, tracker, settings: Settings) -> None:
     steps = learned_steps(p) if settings.learned else slider_steps(p, settings)
+    if p["chance"] < 1:
+        steps.append(("Chance to play", f"{p['expected']:.1f}", f"{p['chance']:.0%} to play"))
     st.table(pd.DataFrame(steps, columns=["Step", "Points so far", "How"]).set_index("Step"))
     out = [f"{names[a.id]}{' (star)' if a.star else ''}" for a in absent if a.id != p["id"]]
     st.markdown(

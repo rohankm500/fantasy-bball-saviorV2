@@ -60,7 +60,7 @@ def small_season():
     """Team 1 beats up on team 2 for six days."""
     rows = [dict(id=pid, name=str(pid), pos=pos, gid=str(d), period=d,
                  date=dt.date(2026, 1, d), team=team, opp=3 - team, min=30.0, pts=pts,
-                 poss=20.0, fp=float(fp))
+                 poss=20.0, fp=float(fp), start=1.0)
             for d in range(1, 7)
             for pid, pos, team, pts, fp in [(10, 1, 1, 24, 40), (11, 2, 1, 20, 30),
                                             (12, 3, 1, 16, 10), (20, 1, 2, 10, 20)]]
@@ -82,7 +82,8 @@ def test_tracker_measures_defense_and_shares():
 def test_slate_boosts_teammates_of_an_injured_star():
     players = pd.DataFrame([dict(id=i, name=str(i), pos=p, team=t, injury="OUT" if i == 10
                                  else "ACTIVE") for i, p, t in [(10, 1, 1), (11, 2, 1), (20, 1, 2)]])
-    rows, absent = slate(track(small_season(), 7), players, pd.DataFrame([dict(home=1, away=2)]))
+    rows, absent = slate(track(small_season(), 7), players, pd.DataFrame([
+        dict(home=1, away=2, date=dt.date(2026, 1, 7))]))
     assert set(rows["id"]) == {11, 20}
     assert [a.id for a in absent[1]] == [10]
     f = project(rows).set_index("id")
@@ -90,7 +91,7 @@ def test_slate_boosts_teammates_of_an_injured_star():
 
 
 LEARNED_ROW = BASE | dict(rate=1.0, mpg=20.0, recent_min=30.0, opp_fpts=1.0, home=False,
-                          returning=0.0)
+                          returning=0.0, new_starter=0.0)
 
 
 def learned(**changes):
@@ -155,3 +156,22 @@ def test_backtest_never_sees_the_future(fake):
     pd.testing.assert_frame_equal(keep(a), keep(b))
     assert len(backtest.compare(a, Settings())) == 5
     assert set(LEARNED["weights"]) <= set(TERMS)
+
+
+def test_typical_game():
+    logs = small_season()
+    t = track(logs, 7, {10: (70, 2000, 4000.0), 99: (50, 1500, 1000.0), 98: (3, 90, 90.0)})
+    assert t.typical(10) == pytest.approx(t.rate(10) * 30)      # 30 minutes every game
+    assert t.typical(99) == 20                                  # too early to say: last season
+    t.days = 30
+    assert t.typical(99) == 0 and t.typical(99, hurt=True) == 20
+    assert t.typical(98) == t.typical(97) == 0
+
+
+def test_new_starters():
+    logs = small_season()
+    logs.loc[(logs["id"] == 12) & (logs["period"] < 6), "start"] = 0.0
+    t = track(logs, 7)
+    league = t.league_average()
+    assert t.ingredients(12, 3, 2, [], league)["new_starter"] == pytest.approx(5 / 6)
+    assert t.ingredients(10, 1, 2, [], league)["new_starter"] == 0
