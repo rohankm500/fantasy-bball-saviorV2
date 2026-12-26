@@ -204,8 +204,28 @@ def test_trades(fake):
     text = [m.value for m in at.markdown]
     assert any(t.startswith("**You:** better") for t in text)
     assert any(t.startswith("**Squad 2:**") for t in text)
-    assert any("you would pick up" in c.value and "Squad 2 would drop" in c.value
-               for c in at.caption)
+    assert any("Squad 2 would drop" in c.value for c in at.caption)
+    assert any(t.startswith("**Trade value:** you give") for t in text)
+    f = next(d.value for d in at.dataframe if "Side" in d.value)
+    assert list(f["Side"]) == ["You give", "You give", "You get"] and "Trade value" in f
+
+
+def test_trade_ideas(fake):
+    at = open_matchup(fake)
+    at = open_app(league="111", team="1")
+    open_tab(at, "Trades")
+    assert any("Get" in m.value or "No big hole" in m.value for m in at.markdown)
+    assert not any("Check:" in b.label for b in at.button)       # nothing until it's asked for
+    press(at, "Find trades").click().run()
+    assert not at.exception
+    checks = [b for b in at.button if b.label.startswith("Check:")]
+    if checks:                                                   # loads the offer below
+        checks[0].click().run()
+        assert not at.exception
+        assert at.multiselect(key="give_1").value and at.multiselect(key="get_2").value
+        assert any(m.value.startswith("**You:**") for m in at.markdown)
+    else:
+        assert any("No trade here" in m.value for m in at.markdown)
 
 
 def test_day_to_day_lowers_the_projection(fake):
