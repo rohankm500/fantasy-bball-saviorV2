@@ -7,7 +7,8 @@ Helps you win an ESPN points league. Anyone can use it: type in a league ID, the
 - **Rest of matchup:** the same for every game left in your matchup, so players with more games get
   credit for them.
 - **My team:** who to add and who to drop, in order, plus your best lineup for each day.
-- **Trades:** what a trade does to both teams' lineups for the rest of the season.
+- **Trades:** what would help your team most, trades to offer (each with two backup offers), and a
+  calculator for any trade with as many players as you like.
 - **Test the formula:** how good the projections have been, and sliders to try your own.
 
 ## Put it online for free (Streamlit Community Cloud)
@@ -49,6 +50,12 @@ record shows how often each group really plays, so they can be corrected.
 ### Trades
 Trades use a typical game: points per minute times 70% season minutes and 30% recent minutes. In past
 seasons that was closer to a player's rest-of-season average than their season average was.
+
+A player's **trade value** is how much they'd add over a free agent for the rest of the season, out of
+100, the most valuable player in your league. **Find trades** tries every trade with up to two players
+a side and keeps the ones that help your lineup. The first offer is the best for you that's still
+reasonable. Each backup is fairer to the other team, helps their lineup, and still helps yours. The
+code is in `fantasy/trade_finder.py`.
 
 ### The original formula
 You can switch back to this one, and adjust it, in the **Test the formula** tab.

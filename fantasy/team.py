@@ -100,21 +100,3 @@ class Planner:
             adds.remove(best.add)
             drops.remove(best.drop)
         return steps
-
-    def after_trade(self, roster: set[int], gives: set[int], gets: set[int],
-                    free: Iterable[int]) -> tuple[set[int], list[int], list[int]]:
-        """The roster after a trade, plus who has to be picked up or dropped to keep it the same
-        size: whichever free agents help the lineup most, or whichever players not in the trade
-        it would miss least."""
-        after, extra = roster - gives | gets, len(gets) - len(gives)
-        added, dropped = [], []
-        for _ in range(-extra):
-            if options := set(free) - after - gives:
-                added.append(max(options, key=lambda p: (self.total(after | {p}), self.alone(p))))
-                after = after | {added[-1]}
-        for _ in range(extra):
-            if options := after - gets:
-                dropped.append(max(options, key=lambda p: (self.total(after - {p}),
-                                                           -self.alone(p))))
-                after = after - {dropped[-1]}
-        return after, added, dropped

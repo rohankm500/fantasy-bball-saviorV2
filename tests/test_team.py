@@ -55,14 +55,6 @@ def test_slots_used_by_started_games():
     assert p.total({1, 2}) == 20
 
 
-def test_uneven_trades_keep_rosters_the_same_size():
-    p = planner(d0={1: 30, 2: 20, 3: 25, 4: 5, 5: 10})
-    after, added, dropped = p.after_trade({1, 2}, {1, 2}, {3}, [4, 5])
-    assert (after, added, dropped) == ({3, 4}, [4], [])   # 5 scores more, but would sit
-    after, added, dropped = p.after_trade({1, 4}, {1}, {2, 3}, [])
-    assert (after, added, dropped) == ({2, 3}, [], [4])
-
-
 def test_roster_size_leaves_out_injured_reserve():
     league = League("x", {}, {}, {}, {0: 1, 7: 0, 11: 3, 12: 3, 13: 2})
     assert league.roster_size == 7 and league.starters == {0: 1, 11: 3}
