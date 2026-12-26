@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from fantasy import backtest
+from fantasy import backtest, record
 from fantasy.projection import LEARNED, TERMS, Settings
 
 from .league import remember
@@ -59,6 +59,26 @@ def sliders() -> None:
     c.slider("Hot or cold at %", 5, 40, step=5, key="f_hot",
              help="Last 7 games compared with season average.")
     st.button("Reset", on_click=lambda: st.session_state.update(DEFAULTS))
+
+
+def live_record() -> None:
+    """Guesses saved before the games, and how they turned out."""
+    st.subheader("Real guesses, checked afterward", anchor=False)
+    f = record.load()
+    if f.empty:
+        st.info("Nothing to show yet. Guesses are saved every day before the games and checked "
+                "the next day.")
+        return
+    number = st.column_config.NumberColumn(format="%.1f")
+    percent = st.column_config.NumberColumn(format="%.0f%%")
+    days = f["date"].nunique()
+    st.dataframe(record.scores(f), hide_index=True, width="stretch", column_config={
+        "Average miss": number, "Top 5 pickups scored": number})
+    st.caption(f"{len(f):,} guesses over {days} day{'s' if days != 1 else ''}, with ESPN's standard "
+               "scoring and the injury news at the time. Every guess is in the track_record folder.")
+    with st.expander("Is the injury news right?"):
+        st.dataframe(record.injury_check(f), hide_index=True, width="stretch", column_config={
+            "We said": percent, "Really played": percent})
 
 
 def results(logs: pd.DataFrame, last_season: dict, version: tuple, s: Settings) -> None:

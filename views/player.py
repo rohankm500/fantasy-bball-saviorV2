@@ -7,6 +7,15 @@ import streamlit as st
 TAGS = {"Hot": "🔥 Hot", "Cold": "❄️ Cold", "Steady": "Steady"}
 
 
+def chance_note(p: dict) -> str:
+    """Day-to-day (60% to play), or Just back (60% to play), when it isn't certain."""
+    if p["chance"] >= 1:
+        return ""
+    what = ((p["word"].capitalize() or "Day-to-day") if p["injury"] == "DAY_TO_DAY"
+            else "Expected back")
+    return f"⚠️ {what} ({p['chance']:.0%} to play)"
+
+
 def _clicked(key: str, widget: str) -> None:
     for row, column in st.session_state[widget].selection.cells:
         if column == "Player":

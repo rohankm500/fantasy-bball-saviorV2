@@ -1,0 +1,32 @@
+# Saves today's guesses before the games, and checks the ones from earlier days.
+# Times are UTC: late morning and early evening in New York. The second run has fresher injury news.
+name: Daily guesses
+on:
+  schedule:
+    - cron: "20 15 * * *"
+    - cron: "10 22 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: daily-guesses
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m fantasy.record
+      - name: Save to the track_record folder
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add track_record
+          git diff --cached --quiet && exit 0
+          git commit -m "Daily guesses for $(TZ=America/New_York date +%F)"
+          git pull --rebase
+          git push

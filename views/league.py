@@ -8,9 +8,12 @@ from __future__ import annotations
 import datetime as dt
 import time
 
+import pandas as pd
 import streamlit as st
 
 from fantasy import espn
+from fantasy.injuries import OUT
+from fantasy.projection import Tracker, track
 
 CACHE_SECONDS = 30 * 60
 MIN_REFRESH_SECONDS = 120   # so one visitor can't make the app hammer ESPN for everyone
@@ -32,7 +35,8 @@ def connect(login: espn.Login) -> None:
 
 
 def disconnect() -> None:
-    for key in ("league", "login", "league_loaded", "memo", "espn_s2", "swid", "league_id"):
+    for key in ("league", "login", "league_loaded", "memo", "espn_s2", "swid", "league_id",
+                "team"):
         st.session_state.pop(key, None)
     st.query_params.clear()
 
@@ -58,6 +62,26 @@ def _refresh() -> None:
         s.league_error = str(e)
 
 
+def _pick_team(league: espn.League) -> None:
+    """Kept in the link too, so a bookmark remembers it."""
+    s = st.session_state
+    if "team" not in s:
+        saved = st.query_params.get("team", "")
+        s.team = int(saved) if saved.isdecimal() else None
+    if s.team not in league.teams:
+        s.team = None
+    st.selectbox("Your team", list(league.teams), key="team", placeholder="Pick your team",
+                 format_func=lambda t: league.teams[t].name)
+    if s.team is None:
+        st.query_params.pop("team", None)
+    else:
+        st.query_params["team"] = str(s.team)
+
+
+def my_team(league: espn.League | None) -> int | None:
+    return st.session_state.get("team") if league else None
+
+
 def sidebar() -> espn.League | None:
     s = st.session_state
     if "started" not in s:   # first load of a bookmarked link
@@ -76,6 +100,7 @@ def sidebar() -> espn.League | None:
         league = s.get("league")
         if league:
             st.subheader(league.name, anchor=False)
+            _pick_team(league)
             st.caption("Connected. Bookmark this page to come back to your league.")
             st.button("Use a different league", on_click=disconnect, width="stretch")
         else:
@@ -102,6 +127,38 @@ def sidebar() -> espn.League | None:
         st.divider()
         st.button("Refresh data", on_click=_refresh, width="stretch")
     return league
+
+
+def fits(nba: espn.NbaData) -> dict[int, tuple]:
+    return dict(zip(nba.players["id"], nba.players["slots"]))
+
+
+def slots_left(nba: espn.NbaData, league: espn.League, team: espn.Team, date: dt.date) -> dict[int, int]:
+    """Today's lineup slots that aren't taken by someone whose game has started."""
+    s = nba.schedule
+    started = s[(s["date"] == date) & (s["start"] <= time.time())]
+    locked = set(started["home"]) | set(started["away"])
+    nba_team = dict(zip(nba.players["id"], nba.players["team"]))
+    slots = dict(league.starters)
+    for spot in team.spots:
+        if spot.slot in slots and nba_team.get(spot.id) in locked:
+            slots[spot.slot] = max(0, slots[spot.slot] - 1)
+    return slots
+
+
+def typical_games(nba: espn.NbaData, tracker: Tracker) -> dict[int, float]:
+    """What every player usually scores."""
+    return {pid: tracker.typical(pid, injury in OUT)
+            for pid, injury in zip(nba.players["id"], nba.players["injury"])}
+
+
+def tracker_now(nba: espn.NbaData, logs: pd.DataFrame, last_season: dict,
+                version: tuple) -> tuple[int, Tracker]:
+    """The next ESPN day with a game to come, and everything known before it."""
+    s = nba.schedule
+    period = int(s.loc[s["start"] > time.time(), "period"].min())
+    return period, remember("tracker_now", (*version, period),
+                            lambda: track(logs, period, last_season))
 
 
 def remember(name: str, key: tuple, make):

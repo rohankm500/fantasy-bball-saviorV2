@@ -8,10 +8,10 @@ import pandas as pd
 import streamlit as st
 
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
-from fantasy.projection import Settings, track, upcoming
+from fantasy.projection import Settings, upcoming
 
 from . import player
-from .league import remember
+from .league import tracker_now
 from .pickups import change, demo_note, free_agents, warnings
 
 LONGEST_MATCHUP = 21   # days
@@ -26,16 +26,20 @@ def opponent(g: dict) -> str:
     return ("vs " if g["home"] else "@ ") + TEAMS[g["opp"]]
 
 
+def matchup_end(column, key: str, today: dt.date) -> dt.date:
+    sunday = today + dt.timedelta(days=6 - today.weekday())
+    return column.date_input("Matchup ends", sunday, min_value=today, key=f"{key}_{today}",
+                             max_value=today + dt.timedelta(days=LONGEST_MATCHUP),
+                             help="Most matchups end on Sunday. Change this if yours is longer, "
+                                  "like the one around the All-Star break.")
+
+
 def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
            version: tuple, settings: Settings) -> None:
     demo_note(league)
     today = dt.datetime.now(EASTERN).date()
-    sunday = today + dt.timedelta(days=6 - today.weekday())
     left, right = st.columns([1, 3])
-    end = left.date_input("Matchup ends", sunday, min_value=today, key=f"matchup_end_{today}",
-                          max_value=today + dt.timedelta(days=LONGEST_MATCHUP),
-                          help="Most matchups end on Sunday. Change this if yours is longer, "
-                               "like the one around the All-Star break.")
+    end = matchup_end(left, "matchup_end", today)
     wanted = right.pills("Position", list(POSITIONS.values()), selection_mode="multi",
                          key="matchup_position")
 
@@ -45,10 +49,8 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         st.warning(f"No NBA games are left through {end:%A, %B} {end.day}. "
                    "Pick a later date to look at your next matchup.")
         return
-    period = int(games["period"].min())
-    tracker = remember("matchup_tracker", (*version, period),
-                       lambda: track(logs, period, last_season))
-    f = upcoming(tracker, nba.players, games, settings)
+    _, tracker = tracker_now(nba, logs, last_season, version)
+    f = upcoming(tracker, nba.players, games, settings, today)
     if f.empty:
         st.warning("Not enough games have been played yet to project anyone.")
         return
@@ -57,7 +59,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         st.warning("No free agents match. Try another position or date.")
         return
 
-    totals = f.groupby("id")["projection"].agg(["sum", "size"])
+    totals = f.groupby("id")["expected"].agg(["sum", "size"])
     best = totals.sort_values("sum", ascending=False).head(50)
     schedule = {pid: g.to_dict("records") for pid, g in f[f["id"].isin(best.index)].groupby("id")}
     players = [schedule[pid] for pid in best.index]
@@ -91,5 +93,6 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
 def each_game(games: list[dict]) -> None:
     st.table(pd.DataFrame([
         {"Game": f"{g['date']:%A} {g['date'].month}/{g['date'].day} {opponent(g)}",
-         "Projected": f"{g['projection']:.1f}", "Matchup": change(g["defense"]),
+         "Projected": f"{g['expected']:.1f}",
+         "Chance to play": f"{g['chance']:.0%}", "Matchup": change(g["defense"]),
          "Who's out": change(g["whos_out"])} for g in games]).set_index("Game"))

@@ -10,6 +10,7 @@ slider never needs the games to be read again.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 from collections import defaultdict
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from .injuries import COUNTS_AS_OUT, chance
 
 ROTATION_MINUTES = 15   # a teammate's absence only matters if they play this much
 STAR_MINUTES = 28
@@ -28,6 +31,8 @@ LAST_SEASON_GAMES = 15   # last season only counts if they played this much
 LAST_SEASON_MINUTES = 300   # and then it counts like this many minutes of this season
 NEW_PLAYER_MINUTES = 100    # without a last season, ease toward the league average instead
 OPPONENT_CAUTION = 15    # games before an opponent's points allowed are half trusted
+TYPICAL_RECENT = 0.30     # share of recent minutes in a player's typical game (see typical)
+EARLY_DAYS = 14          # days into a season before "hardly played" means something
 AWAY_DAYS = 8            # returning: last played this long before the team's latest game
 LEARNED = json.loads((Path(__file__).parent / "learned_formula.json").read_text())
 TERMS = {                # what the learned formula may use; terms() works them out
@@ -41,8 +46,8 @@ TERMS = {                # what the learned formula may use; terms() works them 
     "opponent": "Fantasy points the opponent allows",
     "home": "Playing at home",
     "returning": "First game after time off",
+    "new_starter": "Started last game, more than usual",
 }
-OUT = {"OUT", "INJURY_RESERVE", "SUSPENSION"}
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,7 @@ class Tracker:
 
     def __init__(self, last_season: dict[int, tuple] | None = None) -> None:
         self.last_season = last_season or {}   # player -> games, minutes, fantasy points
+        self.days = 0                          # with games, so far
         self.total = [0.0, 0.0]                # league fantasy points and minutes
         self.last_day: dict[int, object] = {}  # team -> date of its latest game
         self.games: dict[int, list[dict]] = defaultdict(list)   # player -> their games
@@ -147,15 +153,35 @@ class Tracker:
         row["def_rating"], row["league_rating"] = row["overall_def"] * per_poss * 100, per_poss * 100
 
         row["rate"] = self.rate(pid)
-        ages = 0.5 ** (np.arange(len(games))[::-1] / RECENT_HALF_LIFE)
-        row["recent_min"] = float(ages @ [g["min"] for g in games] / ages.sum())
+        row["recent_min"] = self.recent_minutes(games)
         allowed = sum(self.allowed.get((opp, p), (0.0, 0))[0] for p in by_pos)
         usual = sum(by_pos.values())
         row["opp_fpts"] = (1 + (allowed / n / usual - 1) * n / (n + OPPONENT_CAUTION)
                            if n and usual > 0 else 1.0)
         latest = self.last_day.get(self.team[pid] if team is None else team, games[-1]["date"])
         row["returning"] = float((latest - games[-1]["date"]).days >= AWAY_DAYS)
+        row["new_starter"] = games[-1]["start"] - sum(g["start"] for g in games) / len(games)
         return row
+
+    def typical(self, pid: int, hurt: bool = False) -> float:
+        """A normal game from here on, against an average team. In past seasons this was closer
+        to a player's rest-of-season average than their season average was. Last season stands in
+        for players who are hurt, or for everyone early on. A healthy player who still hasn't
+        played much just isn't in the rotation."""
+        games = self.games.get(pid, [])
+        if len(games) >= MIN_GAMES:
+            season = sum(g["min"] for g in games) / len(games)
+            minutes = (1 - TYPICAL_RECENT) * season + TYPICAL_RECENT * self.recent_minutes(games)
+            return self.rate(pid) * minutes
+        gp, _, points = self.last_season.get(pid, (0, 0, 0))
+        if gp >= LAST_SEASON_GAMES and (hurt or self.days < EARLY_DAYS):
+            return points / gp
+        return sum(g["fp"] for g in games) / len(games) if games else 0.0
+
+    @staticmethod
+    def recent_minutes(games: list[dict]) -> float:
+        ages = 0.5 ** (np.arange(len(games))[::-1] / RECENT_HALF_LIFE)
+        return float(ages @ [g["min"] for g in games] / ages.sum())
 
     def rate(self, pid: int) -> float:
         """Fantasy points per minute, steadied by last season or the league average."""
@@ -169,6 +195,7 @@ class Tracker:
         return (points + weight * usual) / (minutes + weight)
 
     def add_day(self, day: pd.DataFrame) -> None:
+        self.days += 1
         rosters, new = self.rosters(), []
         for (_, team), rows in day.groupby(["gid", "team"]):
             played = set(rows["id"])
@@ -176,7 +203,7 @@ class Tracker:
             new += [(r, missing(absent, r.pos, r.id)) for r in rows.itertuples()]
         for r, gone in new:
             self.games[r.id].append({"fp": r.fp, "min": r.min, "missing": gone,
-                                     "date": r.date, "opp": r.opp})
+                                     "date": r.date, "opp": r.opp, "start": r.start})
             self.team[r.id], self.pos[r.id] = r.team, r.pos
             self.last_day[r.team] = r.date
             self.total[0] += r.fp
@@ -200,31 +227,36 @@ def track(logs: pd.DataFrame, before_period: int,
 
 
 def slate(tracker: Tracker, players: pd.DataFrame, games: pd.DataFrame,
-          ) -> tuple[pd.DataFrame, dict[int, list[Absence]]]:
-    """Ingredients for everyone available on one day, and who is out on each team."""
-    out_ids = set(players.loc[players["injury"].isin(OUT), "id"])
+          today: dt.date | None = None) -> tuple[pd.DataFrame, dict[int, list[Absence]]]:
+    """Ingredients for everyone who might play on one day, and who is out on each team."""
+    date = games["date"].iloc[0]
+    chances = {p["id"]: chance(p["injury"], p.get("word", ""), p.get("returns"), date,
+                               today or date) for p in players.to_dict("records")}
+    out_ids = {pid for pid, c in chances.items() if c < COUNTS_AS_OUT}
     rosters = tracker.rosters(dict(zip(players["id"], players["team"])))
     opponent = dict(zip(games["home"], games["away"])) | dict(zip(games["away"], games["home"]))
     absent = {t: [a for a in rosters.get(t, []) if a.id in out_ids] for t in opponent}
     league, home, rows = tracker.league_average(), set(games["home"]), []
     for p in players[players["team"].isin(opponent)].to_dict("records"):
-        if p["id"] in out_ids:
+        if not chances[p["id"]]:
             continue
         opp = opponent[p["team"]]
         found = tracker.ingredients(p["id"], p["pos"], opp, absent[p["team"]], league,
                                     p["team"])
         if found:
-            rows.append({**p, "opp": opp, "home": p["team"] in home, **found})
+            rows.append({**p, "opp": opp, "home": p["team"] in home,
+                         "chance": chances[p["id"]], **found})
     return pd.DataFrame(rows), absent
 
 
 def upcoming(tracker: Tracker, players: pd.DataFrame, games: pd.DataFrame,
-             s: Settings = Settings()) -> pd.DataFrame:
-    """A projection for each player in each of the games, in date order. Injuries are assumed
-    to stay as they are now."""
+             s: Settings = Settings(), today: dt.date | None = None) -> pd.DataFrame:
+    """A projection for each player in each of the games, in date order. Injured players come
+    back when ESPN expects them to."""
+    today = today or games["date"].min()
     days = []
     for date, day in games.groupby("date"):
-        rows, _ = slate(tracker, players, day)
+        rows, _ = slate(tracker, players, day, today)
         if not rows.empty:
             days.append(rows[rows["gp"] >= MIN_GAMES].assign(date=date))
     if not days or not sum(map(len, days)):
@@ -248,6 +280,7 @@ def terms(f: pd.DataFrame) -> pd.DataFrame:
         "opponent": usual * (f["opp_fpts"] - 1),
         "home": usual * f["home"].astype(float),
         "returning": usual * f["returning"],
+        "new_starter": usual * f["new_starter"],
     })[list(TERMS)]
 
 
@@ -257,7 +290,8 @@ def _learned(f: pd.DataFrame, weights: dict[str, float]) -> pd.DataFrame:
     part = pd.DataFrame({k: weights.get(k, 0.0) * t[k] for k in t})
     f["from_minutes"] = part["season_minutes"] + part["recent_minutes"]
     f["from_form"] = part["last_15"] + part["last_7"]
-    f["baseline"] = f["from_minutes"] + f["from_form"]
+    f["from_starting"] = part["new_starter"]
+    f["baseline"] = f["from_minutes"] + f["from_form"] + f["from_starting"]
     f["with_out"] = f["baseline"] + part[["star_out", "star_out_same_position",
                                           "others_out"]].sum(axis=1)
     f["with_opponent"] = f["with_out"] + part["opponent"]
@@ -271,9 +305,11 @@ def _learned(f: pd.DataFrame, weights: dict[str, float]) -> pd.DataFrame:
 
 
 def project(rows: pd.DataFrame, s: Settings = Settings()) -> pd.DataFrame:
-    """Add each step of the formula and the final projection."""
+    """Add each step of the formula, the projection if they play, and what to expect once the
+    chance they sit out is counted."""
     f = rows.copy()
     f = _learned(f, LEARNED["weights"]) if s.learned else _sliders(f, s)
+    f["expected"] = f["projection"] * (f["chance"] if "chance" in f else 1.0)
     usable = f["season"] > 0
     f["trend"] = (f["l7"] / f["season"].where(usable, 1) - 1).where(usable, 0.0)
     f["tag"] = np.select([f["trend"] >= s.hot_cold - 1e-9, f["trend"] <= -s.hot_cold + 1e-9],
