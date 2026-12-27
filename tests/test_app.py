@@ -70,16 +70,10 @@ def test_disconnect_forgets_everything(fake):
     assert not at.text_input(key="espn_s2").value and "Demo" in at.info[0].value
 
 
-def test_sliders_change_pickups(fake):
+def test_always_uses_the_learned_formula(fake):
     at = open_app()
-    assert at.slider(key="f_season").disabled      # the learned formula is on by default
-    learned = table(at)["Projected"].max()
-    at.radio(key="f_mode").set_value("My own sliders").run()
-    before = table(at)["Projected"].max()
-    assert before != learned
-    at.slider(key="f_season").set_value(0)
-    at.slider(key="f_l15").set_value(0).run()
-    assert not at.exception and table(at)["Projected"].max() != before
+    assert [t.label for t in at.tabs] == ["Daily pickups", "Rest of matchup", "My team", "Trades"]
+    assert not at.slider and not at.radio
 
 
 def open_matchup(fake, league="111"):

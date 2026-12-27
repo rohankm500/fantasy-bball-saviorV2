@@ -4,7 +4,8 @@ import datetime as dt
 import streamlit as st
 
 from fantasy import espn
-from views import formula_test, league, matchup, my_team, pickup_plan, pickups, trades
+from fantasy.projection import Settings
+from views import league, matchup, my_team, pickup_plan, pickups, trades
 
 st.set_page_config(page_title="Fantasy NBA helper", page_icon="🏀", layout="wide")
 st.title("Fantasy NBA helper", anchor=False)
@@ -25,11 +26,10 @@ version = (nba.loaded_at, tuple(sorted(scoring.items())))
 logs = league.remember("logs", version, lambda: espn.score(nba, scoring))
 last_season = league.remember("last_season", version,
                               lambda: espn.score_last_season(nba, scoring))
-settings = formula_test.settings()
+settings = Settings(learned=True)
 
-pickups_tab, matchup_tab, team_tab, trades_tab, test_tab = st.tabs(
-    ["Daily pickups", "Rest of matchup", "My team", "Trades", "Test the formula"], key="tab",
-    on_change="rerun")
+pickups_tab, matchup_tab, team_tab, trades_tab = st.tabs(
+    ["Daily pickups", "Rest of matchup", "My team", "Trades"], key="tab", on_change="rerun")
 with pickups_tab:
     pickups.render(nba, logs, last_season, mine, team_id, version, settings)
 with matchup_tab:
@@ -42,8 +42,3 @@ with team_tab:
 with trades_tab:
     if trades_tab.open:
         trades.render(nba, logs, last_season, mine, team_id, version)
-with test_tab:
-    formula_test.sliders()
-    if test_tab.open:   # slow, so only when someone is looking
-        formula_test.live_record()
-        formula_test.results(logs, last_season, version, settings)

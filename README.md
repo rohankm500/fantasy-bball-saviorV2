@@ -10,7 +10,6 @@ Helps you win an ESPN points league. Anyone can use it: type in a league ID, the
 - **My team:** who to add and who to drop, in order, plus your best lineup for each day.
 - **Trades:** what would help your team most, trades to offer (each with two backup offers), and a
   calculator for any trade with as many players as you like.
-- **Test the formula:** how good the projections have been, and sliders to try your own.
 
 ## Put it online for free (Streamlit Community Cloud)
 1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
@@ -70,7 +69,8 @@ will suggest dropping or trading them.
 and 30% recent minutes.
 
 ### The original formula
-You can switch back to this one, and adjust it, in the **Test the formula** tab.
+The app no longer uses this one. The daily [track record](track_record) still scores it, to compare with
+the learned formula.
 
 **Projection = Baseline × Who's out × Defense**
 
@@ -82,7 +82,6 @@ You can switch back to this one, and adjust it, in the **Test the formula** tab.
 - **Defense:** 60% fantasy points allowed to the position, 40% points allowed per 100 possessions, both
   against league average. Position numbers are eased toward average early in the season.
 
-The tab also shows how both formulas would have done this season.
 
 ## Track record
 The [`track_record`](track_record) folder has every real guess, saved before the games and checked

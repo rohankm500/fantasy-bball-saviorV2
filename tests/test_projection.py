@@ -154,7 +154,6 @@ def test_backtest_never_sees_the_future(fake):
     keep = lambda f: f[f["period"] <= cutoff].drop(columns="actual").reset_index(drop=True)
     assert len(keep(a)) > 50
     pd.testing.assert_frame_equal(keep(a), keep(b))
-    assert len(backtest.compare(a, Settings())) == 5
     assert set(LEARNED["weights"]) <= set(TERMS)
 
 
