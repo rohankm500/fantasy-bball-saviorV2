@@ -5,7 +5,8 @@ Helps you win an ESPN points league. Anyone can use it: type in a league ID, the
 - **Daily pickups:** free agents ranked by projected fantasy points for one day, and how many points
   each would add to your lineup. If your lineup is already full of better players, that's 0.
 - **Rest of matchup:** the same for every game left in your matchup, so players with more games get
-  credit for them.
+  credit for them. Enter how many adds you have left, and **Plan your pickups** gives you a day-by-day
+  plan of who to add, who to drop and when.
 - **My team:** who to add and who to drop, in order, plus your best lineup for each day.
 - **Trades:** what would help your team most, trades to offer (each with two backup offers), and a
   calculator for any trade with as many players as you like.

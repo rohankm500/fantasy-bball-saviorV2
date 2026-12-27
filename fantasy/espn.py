@@ -92,6 +92,14 @@ class League:
     teams: dict[int, Team] = field(default_factory=dict)
     slots: dict[int, int] = field(default_factory=dict)   # lineup slot -> how many
     last_period: int | None = None   # the ESPN day the fantasy season ends
+    adds_a_day: float | None = None  # how many adds a matchup allows for each of its days
+    adds_a_matchup: int | None = None   # or for all of it. None means no limit
+    adds_used: dict[int, int] = field(default_factory=dict)   # team -> adds this matchup
+
+    def adds_allowed(self, days: int) -> int | None:
+        if self.adds_a_day is not None:
+            return int(self.adds_a_day * days)
+        return self.adds_a_matchup
 
     @property
     def starters(self) -> dict[int, int]:
@@ -255,15 +263,23 @@ def fetch_league(season: int, login: Login) -> League:
     status = {e["id"]: e.get("status", "FREEAGENT") for e in _all_players(
         season, path, login, filterStatus={"value": ["FREEAGENT", "WAIVERS"]})
         if e.get("status") in ("FREEAGENT", "WAIVERS")}
+    rosters = _get(season, path, ["mTeam", "mRoster"], login).get("teams", [])
     teams = {t["id"]: Team(t.get("name") or f"Team {t['id']}", tuple(
         Spot(e["playerId"], e["lineupSlotId"],
              e.get("playerPoolEntry", {}).get("player", {}).get("droppable", True))
         for e in t.get("roster", {}).get("entries", [])))
-        for t in _get(season, path, ["mTeam", "mRoster"], login).get("teams", [])}
+        for t in rosters}
+    moves = settings.get("acquisitionSettings", {})
+    limit, daily = moves.get("matchupAcquisitionLimit"), moves.get("matchupLimitPerScoringPeriod")
+    limit = limit if limit is not None and limit >= 0 else None
+    matchup = str(about.get("status", {}).get("currentMatchupPeriod"))
+    used = {t["id"]: t.get("transactionCounter", {}).get("matchupAcquisitionTotals", {})
+            .get(matchup, 0) for t in rosters}
     slots = settings.get("rosterSettings", {}).get("lineupSlotCounts", {})
     return League(settings.get("name") or "Your league", scoring, status, teams,
                   {int(s): n for s, n in slots.items()},
-                  about.get("status", {}).get("finalScoringPeriod"))
+                  about.get("status", {}).get("finalScoringPeriod"), limit if daily else None,
+                  int(limit) if limit is not None and not daily else None, used)
 
 
 def _points(stats: pd.DataFrame, scoring: dict[str, float]):

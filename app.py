@@ -4,7 +4,7 @@ import datetime as dt
 import streamlit as st
 
 from fantasy import espn
-from views import formula_test, league, matchup, my_team, pickups, trades
+from views import formula_test, league, matchup, my_team, pickup_plan, pickups, trades
 
 st.set_page_config(page_title="Fantasy NBA helper", page_icon="🏀", layout="wide")
 st.title("Fantasy NBA helper", anchor=False)
@@ -35,6 +35,7 @@ with pickups_tab:
 with matchup_tab:
     if matchup_tab.open:   # only worked out when someone is looking
         matchup.render(nba, logs, last_season, mine, version, settings)
+        pickup_plan.render(nba, logs, last_season, mine, team_id, version, settings)
 with team_tab:
     if team_tab.open:
         my_team.render(nba, logs, last_season, mine, team_id, version, settings)

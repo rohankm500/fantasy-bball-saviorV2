@@ -240,3 +240,33 @@ def refreshed(fake):
     import streamlit as st
     st.cache_resource.clear()
     return open_app(league="111")
+
+
+def test_plan_your_pickups(fake):
+    at = open_matchup(fake)
+    assert any("day-by-day plan" in i.value for i in at.info)       # no team picked yet
+    today = dt.datetime.now(espn.EASTERN).date()
+    at = open_tab(open_app(league="111", team="1"), "Rest of matchup")
+    end = today + dt.timedelta(days=2)
+    at.date_input(key=f"matchup_end_{today}").set_value(end).run()
+    assert not at.exception
+    key = f"adds_left_1_{today}_{end}"
+    # One add a day since Monday, minus the two ESPN counted this matchup.
+    assert at.number_input(key=key).value == max(today.weekday() + 3 - 2, 0)
+    at.multiselect(key="plan_keep_1").set_value([])
+    at.number_input(key=key).set_value(2).run()
+    assert not at.exception
+    plan = next(d.value for d in at.dataframe if "Games you get" in d.value)
+    assert 1 <= len(plan) <= 2 and (plan["Points gained"].sum() > 0)
+    assert not {"Player 100", "Player 200"} & set(plan["Drop"])     # on IR, and undroppable
+    assert plan["Games you get"].str.len().min() > 0
+    at.number_input(key=key).set_value(0).run()
+    assert not at.exception and any("no adds left" in m.value for m in at.markdown)
+    at.date_input(key=f"matchup_end_{today}").set_value(today).run()
+    box = [c for c in at.checkbox if c.key == f"plan_today_{today}"]
+    if box:     # there are still games today
+        box[0].set_value(False).run()
+        assert not at.exception and any("Only today's games" in m.value for m in at.markdown)
+    at.date_input(key=f"matchup_end_{today}").set_value(end).run()
+    at.selectbox(key="plan_for").set_value("Next matchup").run()
+    assert not at.exception and any("No games are left" in m.value for m in at.markdown)
