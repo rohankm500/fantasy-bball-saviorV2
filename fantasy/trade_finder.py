@@ -26,6 +26,7 @@ EACH_SIDE = 2            # most players per side in a suggested trade
 OPENING_FAIRNESS = 0.85  # value they get / value they give up, in the first offer
 STEP = 0.07              # each backup offer has to be at least this much fairer
 MOST_FAIR = 1.60         # never suggest overpaying by more than this
+MOST_OFFERED = 3         # players you can ask to be in every offer
 MIN_TARGET = 10          # trade value; anyone lower isn't worth a trade
 MIN_GAIN = 1.0           # points a week you must still gain, even in the last offer
 TARGETS_CHECKED = 40
@@ -133,15 +134,17 @@ class Idea:
     offers: tuple[Offer, ...]   # the opening offer, then one or two backups
 
 
-def ladder(offers: list[Offer]) -> tuple[Offer, ...]:
+def ladder(offers: list[Offer], best_first: bool = False) -> tuple[Offer, ...]:
     """An opening offer and up to two backups, each fairer to them than the last. Picks the set
-    with the most backups, then the one that's best for you."""
+    with the most backups, then the one that's best for you. With best_first, it always opens with
+    whatever gains you the most."""
     good = sorted((o for o in offers if o.fairness >= OPENING_FAIRNESS and o.you >= MIN_GAIN),
                   key=lambda o: o.fairness)
     best: tuple[Offer, ...] = ()
 
-    def score(steps: tuple[Offer, ...]) -> tuple[int, float]:
-        return len(steps), sum(o.you for o in steps)
+    def score(steps: tuple[Offer, ...]) -> tuple[float, int, float]:
+        opening = steps[0].you if best_first and steps else 0.0
+        return opening, len(steps), sum(o.you for o in steps)
 
     def grow(steps: tuple[Offer, ...]) -> None:
         nonlocal best
@@ -156,34 +159,44 @@ def ladder(offers: list[Offer]) -> tuple[Offer, ...]:
     return best
 
 
-def groups(roster: Iterable[int]) -> list[frozenset]:
-    roster = sorted(roster)
-    return [frozenset(c) for n in range(1, EACH_SIDE + 1) for c in combinations(roster, n)]
+def groups(roster: Iterable[int], most: int = EACH_SIDE,
+           always: frozenset = frozenset()) -> list[frozenset]:
+    """Every group of up to this many players that has everyone in always."""
+    rest = sorted(set(roster) - always)
+    return [always | set(c) for n in range(most - len(always) + 1) for c in combinations(rest, n)
+            if always or c]
 
 
 def find(planner: Planner, mine: set[int], others: dict[int, set[int]], free: list[int],
          values: dict[int, float], keep: Iterable[int] = (), most: int = 5,
-         per_team: int = 2, weights: dict[str, float] | None = None) -> list[Idea]:
-    """The best trade ideas, never giving up anyone in keep."""
+         per_team: int = 2, weights: dict[str, float] | None = None,
+         offering: Iterable[int] = ()) -> list[Idea]:
+    """The best trade ideas, never giving up anyone in keep.
+
+    With offering, every offer includes all of those players (up to MOST_OFFERED), and the ideas
+    are ranked by what you gain. One good offer is enough then, and smaller returns count too."""
+    offering = frozenset(offering)
+    size = len(offering)
     days = sorted(planner.days)
     step = max(1, len(days) // SAMPLE_DAYS)
     quick = Planner({d: planner.days[d] for d in days[::step]}, planner.fits, planner.slots)
     me = Side(quick, mine, free, weights)
     price = lambda ids: sum(values.get(p, 0.0) for p in ids)  # noqa: E731
-    my_groups = [(g, price(g)) for g in groups(mine - set(keep))]
+    my_groups = [(g, price(g)) for g in groups(
+        mine - set(keep), max(EACH_SIDE, min(size + 1, MOST_OFFERED)), offering)]
     found: dict[tuple[int, int], list[tuple]] = defaultdict(list)
     for team, roster in others.items():
         if not roster:
             continue
-        for gets in groups(roster):
+        for gets in groups(roster, max(EACH_SIDE, size)):
             cost, target = price(gets), max(gets, key=lambda p: values.get(p, 0.0))
-            if values.get(target, 0.0) < MIN_TARGET:
+            if cost <= 0 or (values.get(target, 0.0) < MIN_TARGET and not offering):
                 continue
             for gives, paid in my_groups:
                 if not OPENING_FAIRNESS <= paid / cost <= MOST_FAIR:
                     continue
                 if len(gives) == len(gets) == 2 and min(
-                        values.get(p, 0.0) for p in gives | gets) < MIN_TARGET:
+                        values.get(p, 0.0) for p in gives | gets) < MIN_TARGET and not offering:
                     continue   # the same as a smaller trade with leftovers attached
                 you = me.change(gives, gets, exact=False)
                 if you > MIN_GAIN / 2:
@@ -206,14 +219,17 @@ def find(planner: Planner, mine: set[int], others: dict[int, set[int]], free: li
             if levels[level] < 3 and len(options) < OFFERS_CHECKED:
                 levels[level] += 1
                 options.append(o)
-        steps = ladder(closer(options, exact=False))
-        drafts.append((len(steps), sum(o.you for o in steps), key, options))
+        steps = ladder(closer(options, exact=False), bool(offering))
+        opening = steps[0].you if offering and steps else 0.0
+        rank = opening, len(steps), sum(o.you for o in steps)
+        drafts.append((rank, key, options))
     # Everything that's shown is measured exactly.
     ideas = []
-    for *_, key, options in sorted(drafts, key=lambda d: d[:2], reverse=True)[:IDEAS_CHECKED]:
-        if len(steps := ladder(closer(options, exact=True))) > 1:
+    for _, key, options in sorted(drafts, key=lambda d: d[0], reverse=True)[:IDEAS_CHECKED]:
+        if len(steps := ladder(closer(options, exact=True), bool(offering))) > (0 if offering else 1):
             ideas.append(Idea(*key, steps))
-    ideas.sort(key=lambda i: (-len(i.offers), -sum(o.you for o in i.offers)))
+    ideas.sort(key=lambda i: -i.offers[0].you if offering else
+               (-len(i.offers), -sum(o.you for o in i.offers)))
     kept: list[Idea] = []
     for idea in ideas:
         if sum(k.team == idea.team for k in kept) < per_team and len(kept) < most:

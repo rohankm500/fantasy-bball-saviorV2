@@ -3,8 +3,8 @@ import datetime as dt
 import pytest
 
 from fantasy.team import Planner
-from fantasy.trade_finder import (FORMULA, MIN_GAIN, OPENING_FAIRNESS, STEP, Offer, Side, checkup,
-                                  find, ladder, trade_values)
+from fantasy.trade_finder import (FORMULA, MIN_GAIN, MOST_FAIR, OPENING_FAIRNESS, STEP, Offer, Side,
+                                  checkup, find, groups, ladder, trade_values)
 
 LINEUP = {"lineup": 1.0, "points": 0.0}
 
@@ -52,6 +52,32 @@ def test_trades_between_teams_that_need_each_other():
                for o in i.offers)
 
 
+def test_offers_include_everyone_you_want_to_trade():
+    p = season(POINTS, FITS)
+    v = trade_values(p, MINE | THEIRS, FREE, POINTS)
+    me, worth = Side(p, MINE, FREE), lambda ids: sum(v[q] for q in ids)
+    for want in ([3], [2], [2, 3]):
+        ideas = find(p, MINE, {2: THEIRS}, FREE, v, offering=want)
+        assert all(set(want) <= o.gives and o.you >= MIN_GAIN for i in ideas for o in i.offers)
+        gains = [i.offers[0].you for i in ideas]
+        assert gains == sorted(gains, reverse=True)
+        # The first offer has to be the best of every trade there is.
+        fair = [(g, t) for g in groups(MINE, min(len(want) + 1, 3), frozenset(want))
+                for t in groups(THEIRS) if worth(t) > 0
+                and OPENING_FAIRNESS <= worth(g) / worth(t) <= MOST_FAIR]
+        best = max((me.change(*trade) for trade in fair), default=0)
+        assert (gains[0] if gains else 0) == pytest.approx(best if best >= MIN_GAIN else 0)
+    assert all(2 not in o.gives for i in find(p, MINE, {2: THEIRS}, FREE, v, [2], offering=[3])
+               for o in i.offers)
+
+
+def test_groups():
+    assert set(groups({1, 2, 3})) == {frozenset(g) for g in ({1}, {2}, {3}, {1, 2}, {1, 3}, {2, 3})}
+    assert set(groups({1, 2, 3}, 2, frozenset({1}))) == {
+        frozenset({1}), frozenset({1, 2}), frozenset({1, 3})}
+    assert groups({1, 2, 3}, 3, frozenset({1, 2, 3})) == [frozenset({1, 2, 3})]
+
+
 def test_no_trade_when_nothing_helps():
     p = season(POINTS, FITS)
     v = trade_values(p, MINE | THEIRS, FREE, POINTS)
@@ -96,6 +122,8 @@ def test_offers_get_fairer_and_you_always_gain():
     assert steps[0].fairness >= OPENING_FAIRNESS
     assert all(b.fairness - a.fairness >= STEP - 1e-9 for a, b in zip(steps, steps[1:]))
     assert ladder([]) == ()
+    steps = ladder([offer(20, .86), offer(12, .97), offer(25, 1.2), offer(9, 1.3)], best_first=True)
+    assert [o.you for o in steps] == [25, 9]
 
 
 def test_trade_formula_adds_lineup_and_points():
