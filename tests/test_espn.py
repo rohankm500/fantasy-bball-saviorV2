@@ -59,3 +59,10 @@ def test_cookies_stay_hidden(fake):
     sent = [c for c in fake.calls if c["cookies"]]
     assert sent and not any(c["redirects"] for c in sent)
     assert all(c["url"].startswith("https://lm-api-reads.fantasy.espn.com/") for c in sent)
+
+
+def test_reads_the_limit_on_adds(fake):
+    league = espn.fetch_league(fake.season, espn.Login.from_input("111"))
+    assert league.adds_allowed(7) == 7 and league.adds_used == {1: 2, 2: 4}
+    assert espn.League("x", {}, {}).adds_allowed(7) is None
+    assert espn.League("x", {}, {}, adds_a_matchup=4).adds_allowed(14) == 4

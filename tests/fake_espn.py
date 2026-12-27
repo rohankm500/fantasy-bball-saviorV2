@@ -90,11 +90,15 @@ class FakeEspn:
             kind = "H2H_CATEGORY" if league == "333" else "H2H_POINTS"
             return Reply({"settings": {"name": f"League {league}", "scoringSettings": {
                 "scoringType": kind, "scoringItems": [{"statId": 0, "points": 2.0}]},
+                "acquisitionSettings": {"matchupAcquisitionLimit": 1.0,
+                                        "matchupLimitPerScoringPeriod": True},
                 "rosterSettings": {"lineupSlotCounts": {
-                    "0": 1, "1": 1, "2": 1, "11": 1, "12": 2, "13": 1}}}})
+                    "0": 1, "1": 1, "2": 1, "11": 1, "12": 2, "13": 1}}},
+                "status": {"currentMatchupPeriod": 4}})
         if params["view"] == ["mTeam", "mRoster"]:
             # Fantasy team 1 has players 100-102 and 200-202, team 2 has 300-302 and 400-402.
-            return Reply({"teams": [{"id": i, "name": f"Squad {i}", "roster": {"entries": [
+            return Reply({"teams": [{"id": i, "name": f"Squad {i}",
+                "transactionCounter": {"matchupAcquisitionTotals": {"3": 5, "4": 2 * i}}, "roster": {"entries": [
                 {"playerId": t * 100 + n, "lineupSlotId": 13 if t * 100 + n == 100 else 12,
                  "playerPoolEntry": {"player": {"droppable": t * 100 + n != 200}}}
                 for t in teams for n in range(3)]}} for i, teams in ((1, (1, 2)), (2, (3, 4)))]})
