@@ -202,7 +202,8 @@ def test_trades(fake):
     at.multiselect(key="get_2").set_value([300]).run()
     assert not at.exception
     text = [m.value for m in at.markdown]
-    assert any(t.startswith("**You:** better") for t in text)
+    # Two good players for one: fewer points in all, and only one small forward to start.
+    assert any(t.startswith("**You:** worse") for t in text)
     assert any(t.startswith("**Squad 2:**") for t in text)
     assert any("Squad 2 would drop" in c.value for c in at.caption)
     assert any(t.startswith("**Trade value:** you give") for t in text)

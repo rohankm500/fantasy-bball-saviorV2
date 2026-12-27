@@ -3,8 +3,10 @@ import datetime as dt
 import pytest
 
 from fantasy.team import Planner
-from fantasy.trade_finder import (MIN_GAIN, OPENING_ASK, OPENING_FAIRNESS, STEP, Offer, Side,
-                                  checkup, find, ladder, trade_values)
+from fantasy.trade_finder import (FORMULA, MIN_GAIN, OPENING_FAIRNESS, STEP, Offer, Side, checkup,
+                                  find, ladder, trade_values)
+
+LINEUP = {"lineup": 1.0, "points": 0.0}
 
 G, C = (0, 11), (4, 11)     # a guard and a center, who both fit the one UTIL spot
 SLOTS = {0: 1, 4: 1, 11: 1}
@@ -35,7 +37,7 @@ def test_values():
 def test_trades_between_teams_that_need_each_other():
     p = season(POINTS, FITS)
     # Only two guards fit a lineup, so swapping a guard for a center helps both.
-    me = Side(p, MINE, [])
+    me = Side(p, MINE, [], LINEUP)
     assert me.change(frozenset({3}), frozenset({13})) == pytest.approx(36 * 7)
     v = trade_values(p, MINE | THEIRS, FREE, POINTS)
     ideas = find(p, MINE, {2: THEIRS}, FREE, v)
@@ -76,24 +78,34 @@ def test_no_credit_for_a_pickup_you_could_make_anyway():
     # Player 3 never plays and a free center is great. Trading 2 and 3 for 12 opens a spot for
     # that center, but dropping 3 for him does too.
     points = POINTS | {3: 1, 91: 30}
-    me = Side(season(points, FITS), MINE, [91])
+    me = Side(season(points, FITS), MINE, [91], LINEUP)
     without_trade = 40 + 38 + 30
-    assert me.before((91,)) == without_trade * 14
+    assert me.before((91,)) == {1, 2, 91}
     assert me.change(frozenset({2, 3}), frozenset({12})) == pytest.approx(
         (40 + 38 + 30 - without_trade) * 7)
 
 
-def offer(you, them, fairness):
-    return Offer(frozenset({1}), frozenset({11}), you, them, fairness)
+def offer(you, fairness):
+    return Offer(frozenset({1}), frozenset({11}), you, fairness)
 
 
 def test_offers_get_fairer_and_you_always_gain():
-    steps = ladder([offer(20, -3, .86), offer(18, -4, .95), offer(12, 2, .97), offer(11, 1, 1.0),
-                    offer(6, 5, 1.1), offer(30, -20, .9), offer(40, 5, .5), offer(-2, 30, 1.4)])
-    assert [(o.you, o.them) for o in steps] == [(20, -3), (12, 2), (6, 5)]
-    assert steps[0].fairness >= OPENING_FAIRNESS and steps[0].them >= -OPENING_ASK
+    steps = ladder([offer(20, .86), offer(18, .90), offer(12, .97), offer(6, 1.1), offer(40, .5),
+                    offer(-2, 1.4), offer(25, 1.2)])
+    assert [o.you for o in steps] == [20, 12, 6]
+    assert steps[0].fairness >= OPENING_FAIRNESS
     assert all(b.fairness - a.fairness >= STEP - 1e-9 for a, b in zip(steps, steps[1:]))
     assert ladder([]) == ()
+
+
+def test_trade_formula_adds_lineup_and_points():
+    # 13 can't crowd out anyone, but 3 was stuck on the bench: the lineup gains 36 a day, and the
+    # roster's total points don't change.
+    me = Side(season(POINTS, FITS), MINE, [], {"lineup": .5, "points": .25})
+    assert me.parts(MINE, {1, 2, 13}) == pytest.approx({"lineup": 36 * 7, "points": 0})
+    assert me.parts(MINE, {1, 2, 11}) == pytest.approx({"lineup": 40 * 7, "points": 4 * 7})
+    assert me.change(frozenset({3}), frozenset({11})) == pytest.approx(.5 * 280 + .25 * 28)
+    assert set(FORMULA["trade"]) == {"lineup", "points"}
 
 
 def test_checkup():

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from fantasy import backtest, espn
-from fantasy.projection import LEARNED, TERMS, Settings, project, slate, track, upcoming
+from fantasy.projection import LEARNED, TERMS, TRADE, TRADE_TERMS, Settings, project, slate, track, upcoming
 
 BASE = dict(gp=20, season=20.0, l15=22.0, l7=25.0, pos_raw=1.0, pos_games=60, overall_def=1.0,
             **{f"{k}_{w}": 0.0 for k in ("star", "same", "rest")
@@ -175,3 +175,20 @@ def test_new_starters():
     league = t.league_average()
     assert t.ingredients(12, 3, 2, [], league)["new_starter"] == pytest.approx(5 / 6)
     assert t.ingredients(10, 1, 2, [], league)["new_starter"] == 0
+
+
+def test_trade_points(monkeypatch):
+    logs = small_season()
+    t = track(logs[(logs["id"] != 10) | (logs["period"] != 6)], 7, {99: (50, 1500, 1000.0)})
+    x = t.trade_terms(10)
+    assert x["season_average"] == x["last_15"] == 40
+    assert x["last_season"] == x["season_minutes"] == pytest.approx(t.rate(10) * 30)
+    assert x["games_missed"] == pytest.approx(x["season_minutes"] / 6)     # missed one of six
+    monkeypatch.setitem(TRADE, "players", {"season_average": .5, "games_missed": -.3})
+    assert t.trade_points(10) == pytest.approx(20 - .3 * x["games_missed"])
+    assert t.trade_points(99, hurt=True) == pytest.approx(20 * TRADE["usual"])
+    assert t.looks_like(10) == 40 and t.looks_like(99, hurt=True) == 20
+
+
+def test_saved_trade_formula():
+    assert set(TRADE["players"]) <= set(TRADE_TERMS) and .5 < TRADE["usual"] < 1

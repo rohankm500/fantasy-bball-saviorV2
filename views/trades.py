@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
-from fantasy.injuries import chance
+from fantasy.injuries import OUT, chance
 from fantasy.projection import Tracker
 from fantasy.team import Planner
 from fantasy.trade_finder import Checkup, Idea, Side, checkup, find, trade_values
@@ -16,19 +16,19 @@ from fantasy.trade_finder import Checkup, Idea, Side, checkup, find, trade_value
 from .league import fits, remember, tracker_now, typical_games
 
 FREE_AGENTS = 30
-CLOSE = 0.5      # lineup points a week, too little to call a winner
+CLOSE = 2.0      # points a week, too little to call a winner
 
 
-def outlook(nba: NbaData, typical: dict[int, float], ids: set[int], games: pd.DataFrame,
+def outlook(nba: NbaData, per_game: dict[int, float], ids: set[int], games: pd.DataFrame,
             today: dt.date) -> dict[dt.date, dict[int, float]]:
-    """Each player's typical game on every day their team plays, times the chance they play."""
+    """Each player's points on every day their team plays, less any games they're hurt for."""
     dates: dict[int, list] = {}
     for g in games.itertuples():
         for team in (g.home, g.away):
             dates.setdefault(team, []).append(g.date)
     days: dict[dt.date, dict[int, float]] = {}
     for p in nba.players[nba.players["id"].isin(ids)].to_dict("records"):
-        points = typical[p["id"]]
+        points = per_game[p["id"]]
         for date in dates.get(p["team"], []):
             days.setdefault(date, {})[p["id"]] = points * chance(
                 p["injury"], p["word"], p["returns"], date, today)
@@ -57,8 +57,8 @@ def comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planne
 
 def verdict(name: str, change: float) -> str:
     if abs(change) < CLOSE:
-        return f"**{name}:** about even ({change:+.1f} lineup points a week)."
-    return (f"**{name}:** {'better' if change > 0 else 'worse'} by about {abs(change):.1f} lineup "
+        return f"**{name}:** about even ({change:+.1f} points a week)."
+    return (f"**{name}:** {'better' if change > 0 else 'worse'} by about {abs(change):.1f} "
             "points a week.")
 
 
@@ -124,7 +124,7 @@ def show_idea(idea: Idea, league: League, team_id: int, values: dict[int, float]
                      expanded=open_first):
         st.table(pd.DataFrame([{
             "Offer": LABELS[n], "You give (value)": side(o.gives), "You get (value)": side(o.gets),
-            "Your lineup": f"{o.you:+.0f} a week", "Their lineup": f"{o.them:+.0f} a week",
+            "For you": f"{o.you:+.0f} points a week", "Looks fair to them": f"{o.fairness:.0%}",
         } for n, o in enumerate(idea.offers)]).set_index("Offer"))
         if len(idea.offers) < len(LABELS):
             st.caption("There's no third offer here that would still help you.")
@@ -156,17 +156,22 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
             planner, mine, {t: rosters[t] for t in ([only] if only else others)}, free, values,
             keep, per_team=5 if only else 2))
     if not ideas:
-        st.write("No trade here helps you and gives them a reason to say yes. Try another team, or "
+        st.write("No trade here helps you and still looks fair to them. Try another team, or "
                  "allow more of your players.")
         return
     hurt = set(nba.players.loc[nba.players["injury"] != "ACTIVE", "id"])
     for n, idea in enumerate(ideas):
         show_idea(idea, league, team_id, values, names, hurt, n == 0)
-    st.caption("⚠️ means hurt right now. Their value already leaves out games they should miss.")
+    st.caption("⚠️ means hurt right now. Their value already leaves out games they should miss. "
+               "**Looks fair to them** is the value they get for the value they give up. Over 100% "
+               "means they get more.")
     st.caption("Values are out of 100, the most valuable player in your league. 0 is no better than "
                "a free agent. Each backup offer is fairer to the other team, and you still"
-               " come out ahead. Don't go past the last one. Projections miss, so treat "
-               "anything under about 10 points a week as close to even.")
+               " come out ahead. Don't go past the last one.")
+    st.caption("Values use season averages, because that's what most people go by. Your gain uses "
+               "the trade formula, which looks deeper. In tests on past seasons, trades picked "
+               "this way really gained about as much as promised on average, but only about 2 in 3 "
+               "helped. No single trade is a sure thing.")
 
 
 def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
@@ -182,6 +187,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     _, tracker = tracker_now(nba, logs, last_season, version)
     names = dict(zip(nba.players["id"], nba.players["name"]))
     typical = typical_games(nba, tracker)
+    ahead, looks = trade_guesses(nba, tracker)
     mine = league.teams.get(team_id) if league else None
     last = games["date"].max()
 
@@ -192,7 +198,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         gives = pick(left, GIVE, list(names), "give_any", names, typical)
         gets = pick(right, GET, list(names), "get_any", names, typical)
         if ready(gives, gets):
-            planner = Planner(outlook(nba, typical, {*gives, *gets}, games, today), fits(nba), {})
+            planner = Planner(outlook(nba, ahead, {*gives, *gets}, games, today), fits(nba), {})
             show_comparison(nba, tracker, typical, planner, {}, gives, gets, last)
         return
     others = [t for t in league.teams if t != team_id]
@@ -207,7 +213,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     key = (*version, today, len(games), everyone, tuple(free),
            tuple((t, frozenset(r)) for t, r in rosters.items()))
     planner, values = remember("season_planner", key, lambda: season(
-        nba, typical, everyone, free, games, today, league))
+        nba, ahead, looks, everyone, free, games, today, league))
 
     st.subheader("What would help your team", anchor=False)
     can_drop = [x.id for x in mine.spots if x.droppable and x.id in names]
@@ -265,11 +271,21 @@ def ready(gives: list[int], gets: list[int]) -> bool:
     return False
 
 
-def season(nba: NbaData, typical: dict[int, float], everyone: frozenset, free: list[int],
-           games: pd.DataFrame, today: dt.date, league: League) -> tuple[Planner, dict]:
-    planner = Planner(outlook(nba, typical, set(everyone) | set(free), games, today), fits(nba),
-                      league.starters)
-    return planner, trade_values(planner, everyone, free, typical)
+def trade_guesses(nba: NbaData, tracker: Tracker) -> tuple[dict[int, float], dict[int, float]]:
+    """What each player should really give you per team game, and what it looks like they will."""
+    hurt = dict(zip(nba.players["id"], nba.players["injury"].isin(OUT)))
+    return ({p: tracker.trade_points(p, h) for p, h in hurt.items()},
+            {p: tracker.looks_like(p, h) for p, h in hurt.items()})
+
+
+def season(nba: NbaData, ahead: dict[int, float], looks: dict[int, float], everyone: frozenset,
+           free: list[int], games: pd.DataFrame, today: dt.date, league: League,
+           ) -> tuple[Planner, dict[int, float]]:
+    """The rest of the season as the trade formula sees it, and values as other teams see them."""
+    ids = set(everyone) | set(free)
+    planner, theirs = (Planner(outlook(nba, points, ids, games, today), fits(nba),
+                               league.starters) for points in (ahead, looks))
+    return planner, trade_values(theirs, everyone, free, looks)
 
 
 def show_comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planner: Planner,
@@ -280,7 +296,6 @@ def show_comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], p
     st.dataframe(comparison(nba, tracker, typical, planner, values, gives, gets), hide_index=True,
                  width="stretch", column_config={"Per game": number, "Season avg": number,
                                                  "Rest of season": whole, "Trade value": whole})
-    st.caption(f"Through {last:%B} {last.day}. Per game is points per minute times expected "
-               "minutes, which has been closer to the rest of the season than season average. "
-               "Players who are out count from the day ESPN expects them back. Lineup points only "
-               "count days a player would make the best lineup.")
+    st.caption(f"Through {last:%B} {last.day}. Per game is a normal game when they play. Rest of "
+               "season is lower than that times games left, because everyone misses some. Players "
+               "who are out count from the day ESPN expects them back.")

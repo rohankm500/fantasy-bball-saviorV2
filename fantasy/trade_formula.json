@@ -1,0 +1,18 @@
+{
+  "trained_on": [
+    2022,
+    2026
+  ],
+  "trade": {
+    "lineup": 0.317,
+    "points": 0.547
+  },
+  "players": {
+    "recent_minutes": 0.331,
+    "season_average": 0.2155,
+    "last_15": 0.1022,
+    "last_season": 0.1698,
+    "games_missed": -0.2537
+  },
+  "usual": 0.782
+}

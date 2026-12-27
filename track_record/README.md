@@ -6,6 +6,7 @@ Everything that shows how good the projections are.
 - **`guesses/`:** one file per day, saved before the games. A guess is never changed after its game
   starts, and the commit history shows when each file was saved.
 - **`results/`:** what really happened, added the next day.
+- **`trade_tests/`:** every test of the trade formula: what suggested trades in past seasons really did.
 - **`formula_tests/`:** every test of the formula on past seasons, by date, including ideas that didn't
   work.
 

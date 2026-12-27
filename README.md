@@ -48,14 +48,21 @@ day ESPN expects them back. These percentages are starting guesses, in `fantasy/
 record shows how often each group really plays, so they can be corrected.
 
 ### Trades
-Trades use a typical game: points per minute times 70% season minutes and 30% recent minutes. In past
-seasons that was closer to a player's rest-of-season average than their season average was.
+**Find trades** tries every trade with up to two players a side and answers two questions:
 
-A player's **trade value** is how much they'd add over a free agent for the rest of the season, out of
-100, the most valuable player in your league. **Find trades** tries every trade with up to two players
-a side and keeps the ones that help your lineup. The first offer is the best for you that's still
-reasonable. Each backup is fairer to the other team, helps their lineup, and still helps yours. The
-code is in `fantasy/trade_finder.py`.
+- **Is it good for you?** A formula learned from past seasons adds up part of the change in your best
+  lineups and part of the change in all your players' points. It also counts on players missing some
+  games.
+- **Does it look fair to them?** A player's **trade value** is how much they'd add over a free agent, out
+  of 100, the most valuable player in your league. It uses season averages, because that's what most
+  people go by.
+
+The first offer is the best for you that still looks reasonable. Each backup is fairer to the other
+team. The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its
+[results](tests/trade_model/results.md).
+
+**My team** uses a simpler typical game to compare players: points per minute times 70% season minutes
+and 30% recent minutes.
 
 ### The original formula
 You can switch back to this one, and adjust it, in the **Test the formula** tab.
