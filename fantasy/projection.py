@@ -34,6 +34,7 @@ OPPONENT_CAUTION = 15    # games before an opponent's points allowed are half tr
 TYPICAL_RECENT = 0.30     # share of recent minutes in a player's typical game (see typical)
 EARLY_DAYS = 14          # days into a season before "hardly played" means something
 AWAY_DAYS = 8            # returning: last played this long before the team's latest game
+TRADE = json.loads((Path(__file__).parent / "trade_formula.json").read_text())
 LEARNED = json.loads((Path(__file__).parent / "learned_formula.json").read_text())
 TERMS = {                # what the learned formula may use; terms() works them out
     "season_minutes": "Points per minute × season minutes",
@@ -47,6 +48,16 @@ TERMS = {                # what the learned formula may use; terms() works them 
     "home": "Playing at home",
     "returning": "First game after time off",
     "new_starter": "Started last game, more than usual",
+}
+
+
+TRADE_TERMS = {          # what a trade formula may use; Tracker.trade_terms() works them out
+    "season_minutes": "Points per minute × season minutes",
+    "recent_minutes": "Points per minute × recent minutes",
+    "season_average": "Season average",
+    "last_15": "Average of last 15 games",
+    "last_season": "Last season's average",
+    "games_missed": "Points lost to the share of games missed",
 }
 
 
@@ -97,6 +108,7 @@ class Tracker:
         self.last_season = last_season or {}   # player -> games, minutes, fantasy points
         self.days = 0                          # with games, so far
         self.total = [0.0, 0.0]                # league fantasy points and minutes
+        self.team_games: dict[int, int] = defaultdict(int)
         self.last_day: dict[int, object] = {}  # team -> date of its latest game
         self.games: dict[int, list[dict]] = defaultdict(list)   # player -> their games
         self.team: dict[int, int] = {}
@@ -178,6 +190,34 @@ class Tracker:
             return points / gp
         return sum(g["fp"] for g in games) / len(games) if games else 0.0
 
+    def trade_points(self, pid: int, hurt: bool = False) -> float:
+        """What a player should give you per team game for the rest of the season. It's lower than
+        a typical game, because everyone misses some."""
+        if len(self.games.get(pid, [])) < MIN_GAMES:
+            return self.typical(pid, hurt) * TRADE["usual"]
+        found = self.trade_terms(pid)
+        return max(0.0, sum(w * found[k] for k, w in TRADE["players"].items()))
+
+    def looks_like(self, pid: int, hurt: bool = False) -> float:
+        """What most people go by: the season average, or a guess if they've hardly played."""
+        games = self.games.get(pid, [])
+        if len(games) < MIN_GAMES:
+            return self.typical(pid, hurt)
+        return sum(g["fp"] for g in games) / len(games)
+
+    def trade_terms(self, pid: int) -> dict[str, float]:
+        """What a trade formula can use to guess a player's rest of the season, all in points."""
+        games, rate = self.games[pid], self.rate(pid)
+        average = sum(g["fp"] for g in games) / len(games)
+        season = rate * sum(g["min"] for g in games) / len(games)
+        gp, _, points = self.last_season.get(pid, (0, 0, 0))
+        played = len(games) / max(len(games), self.team_games[self.team[pid]])
+        last = games[-15:]
+        return {"season_minutes": season, "recent_minutes": rate * self.recent_minutes(games),
+                "season_average": average, "last_15": sum(g["fp"] for g in last) / len(last),
+                "last_season": points / gp if gp >= LAST_SEASON_GAMES else season,
+                "games_missed": season * (1 - played)}
+
     @staticmethod
     def recent_minutes(games: list[dict]) -> float:
         ages = 0.5 ** (np.arange(len(games))[::-1] / RECENT_HALF_LIFE)
@@ -196,6 +236,8 @@ class Tracker:
 
     def add_day(self, day: pd.DataFrame) -> None:
         self.days += 1
+        for team in day["team"].unique():
+            self.team_games[team] += 1
         rosters, new = self.rosters(), []
         for (_, team), rows in day.groupby(["gid", "team"]):
             played = set(rows["id"])
