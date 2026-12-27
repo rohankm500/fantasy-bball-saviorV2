@@ -270,3 +270,38 @@ def test_plan_your_pickups(fake):
     at.date_input(key=f"matchup_end_{today}").set_value(end).run()
     at.selectbox(key="plan_for").set_value("Next matchup").run()
     assert not at.exception and any("No games are left" in m.value for m in at.markdown)
+
+
+def test_your_players_and_holding(fake):
+    open_matchup(fake)      # adds games still to come
+    at = open_tab(open_app(league="111", team="1"), "My team")
+    players = next(d.value for d in at.dataframe if "Trade value" in d.value)
+    assert {"Player 100", "Player 101", "Player 200"} <= set(players["Player"])     # IR too
+    assert players["Outlook"].str.contains("Keep|Close call|Could upgrade").all()
+    assert players["Trade value"].is_monotonic_decreasing
+    values = dict(zip(players["Player"], players["Trade value"]))
+
+    today = dt.datetime.now(espn.EASTERN).date()
+    at.date_input(key=f"team_end_{today}").set_value(today + dt.timedelta(days=2)).run()
+    at.multiselect(key="holding_1").set_value([101, 102]).run()
+    assert not at.exception and at.query_params["hold"] in ("101-102", ["101-102"])
+    never = next(m for m in at.multiselect if m.key.startswith("keep_1"))
+    assert not {"Player 101", "Player 102"} & set(never.options)
+    players = next(d.value for d in at.dataframe if "Trade value" in d.value)
+    assert players["Outlook"].str.contains("📌").sum() == 2
+
+    open_tab(at, "Rest of matchup")
+    never = [m for m in at.multiselect if m.key.startswith("plan_keep_1")]
+    assert all(not {"Player 101", "Player 102"} & set(m.options) for m in never)
+    open_tab(at, "Trades")
+    wont = next(m for m in at.multiselect if m.key.startswith("untouchable_1"))
+    assert not {"Player 101", "Player 102"} & set(wont.options)
+    at.multiselect(key="give_1").set_value([101])
+    at.multiselect(key="get_2").set_value([300]).run()
+    f = next(d.value for d in at.dataframe if "Side" in d.value)
+    assert f["Trade value"][0] == values["Player 101"]      # the same number on both tabs
+    open_tab(at, "My team")
+    assert set(at.multiselect(key="holding_1").value) == {101, 102}
+
+    again = open_tab(open_app(league="111", team="1", hold="102-x-"), "My team")   # a bookmark
+    assert again.multiselect(key="holding_1").value == [102]

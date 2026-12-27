@@ -36,7 +36,7 @@ def connect(login: espn.Login) -> None:
 
 def disconnect() -> None:
     for key in ("league", "login", "league_loaded", "memo", "espn_s2", "swid", "league_id",
-                "team"):
+                "team", "held"):
         st.session_state.pop(key, None)
     st.query_params.clear()
 
@@ -76,6 +76,23 @@ def _pick_team(league: espn.League) -> None:
         st.query_params.pop("team", None)
     else:
         st.query_params["team"] = str(s.team)
+
+
+def held() -> set[int]:
+    """Players the visitor wants to keep no matter what. Kept in the link, like the team."""
+    s = st.session_state
+    if "held" not in s:
+        saved = st.query_params.get("hold", "").split("-")
+        s.held = {int(p) for p in saved if p.isdecimal()}
+    return set(s.held)
+
+
+def hold(ids: list[int]) -> None:
+    st.session_state["held"] = set(ids)
+    if ids:
+        st.query_params["hold"] = "-".join(map(str, sorted(ids)))
+    else:
+        st.query_params.pop("hold", None)
 
 
 def my_team(league: espn.League | None) -> int | None:

@@ -62,6 +62,10 @@ The first offer is the best for you that still looks reasonable. Each backup is 
 team. The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its
 [results](tests/trade_model/results.md).
 
+**My team** lists every player with their trade value, what the formula expects from them, and how much
+they beat the best free agent by for the rest of the season. Pick **Players you're holding** and no tab
+will suggest dropping or trading them.
+
 **My team** uses a simpler typical game to compare players: points per minute times 70% season minutes
 and 30% recent minutes.
 
