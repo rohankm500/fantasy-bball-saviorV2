@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+from dataclasses import dataclass
 
 import pandas as pd
 import streamlit as st
@@ -13,7 +14,7 @@ from fantasy.projection import Tracker
 from fantasy.team import Planner
 from fantasy.trade_finder import Checkup, Idea, Side, checkup, find, trade_values
 
-from .league import fits, remember, tracker_now, typical_games
+from .league import fits, held, remember, tracker_now, typical_games
 
 FREE_AGENTS = 30
 CLOSE = 2.0      # points a week, too little to call a winner
@@ -92,7 +93,7 @@ def show_checkup(c: Checkup, planner: Planner, mine: set[int], free: list[int],
         st.markdown("- **Don't worry about position.** The same good player would help you about "
                     "as much at any spot, so just get the best one.")
     side = Side(planner, mine, [])
-    spare = [p for p in side.spare if values.get(p, 0) >= 5][:3]
+    spare = [p for p in side.spare if values.get(p, 0) >= 5 and p not in held()][:3]
     if spare:
         st.markdown("- **Offer these first:** " + ", ".join(
             f"{names[p]} (value {values[p]:.0f})" for p in spare)
@@ -116,7 +117,8 @@ def show_idea(idea: Idea, league: League, team_id: int, values: dict[int, float]
               names: dict[int, str], hurt: set[int], open_first: bool) -> None:
     def side(ids: frozenset) -> str:
         ranked = sorted(ids, key=lambda p: -values.get(p, 0))
-        listed = " + ".join(("⚠️ " if p in hurt else "") + f"{names[p]} ({values.get(p, 0):.0f})" for p in ranked)
+        listed = " + ".join(("⚠️ " if p in hurt else "")
+                            + f"{names[p]} ({values.get(p, 0):.0f})" for p in ranked)
         return listed + (f" = {sum(values.get(p, 0) for p in ids):.0f}" if len(ids) > 1 else "")
 
     team, first = league.teams[idea.team].name, idea.offers[0]
@@ -142,8 +144,15 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
     only = left.selectbox("Look at", [None, *others], key="ideas_team",
                           format_func=lambda t: league.teams[t].name if t else "Every team")
     mine = rosters[team_id]
-    keep = right.multiselect("Players you won't trade", sorted(mine, key=lambda p: -values[p]),
-                             format_func=names.get, key=f"untouchable_{team_id}")
+    holding = held() & mine
+    keep = right.multiselect("Players you won't trade",
+                             sorted(mine - holding, key=lambda p: -values[p]),
+                             format_func=names.get,
+                             key="_".join(map(str, ["untouchable", team_id, *sorted(holding)])))
+    if holding:
+        right.caption("Also keeping " + ", ".join(names[p] for p in holding)
+                      + ", because you're holding them on the My team tab.")
+    keep = holding | set(keep)
     asked = (key, team_id, only, frozenset(keep))
     if st.button("Find trades", type="primary"):
         st.session_state["ideas_for"] = asked
@@ -177,17 +186,13 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
 def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
            team_id: int | None, version: tuple) -> None:
     today = dt.datetime.now(EASTERN).date()
-    s = nba.schedule
-    games = s[s["start"] > time.time()]
-    if league and league.last_period:
-        games = games[games["period"] <= league.last_period]
+    games = games_left(nba, league)
     if games.empty:
         st.warning("There are no games left this season.")
         return
     _, tracker = tracker_now(nba, logs, last_season, version)
     names = dict(zip(nba.players["id"], nba.players["name"]))
     typical = typical_games(nba, tracker)
-    ahead, looks = trade_guesses(nba, tracker)
     mine = league.teams.get(team_id) if league else None
     last = games["date"].max()
 
@@ -198,6 +203,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         gives = pick(left, GIVE, list(names), "give_any", names, typical)
         gets = pick(right, GET, list(names), "get_any", names, typical)
         if ready(gives, gets):
+            ahead, _ = trade_guesses(nba, tracker)
             planner = Planner(outlook(nba, ahead, {*gives, *gets}, games, today), fits(nba), {})
             show_comparison(nba, tracker, typical, planner, {}, gives, gets, last)
         return
@@ -206,17 +212,12 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         st.info("There's no other team in this league to trade with.")
         return
 
-    rosters = {t: {x.id for x in team.spots if x.id in names} for t, team in league.teams.items()}
-    free = sorted((p for p in league.status if p in names), key=typical.get,
-                  reverse=True)[:FREE_AGENTS]
-    everyone = frozenset().union(*rosters.values())
-    key = (*version, today, len(games), everyone, tuple(free),
-           tuple((t, frozenset(r)) for t, r in rosters.items()))
-    planner, values = remember("season_planner", key, lambda: season(
-        nba, ahead, looks, everyone, free, games, today, league))
+    now = rest_of_season(nba, league, tracker, today, version)
+    planner, values, rosters, free, key = now.planner, now.values, now.rosters, now.free, now.key
 
     st.subheader("What would help your team", anchor=False)
-    can_drop = [x.id for x in mine.spots if x.droppable and x.id in names]
+    can_drop = [x.id for x in mine.spots
+                if x.droppable and x.id in names and x.id not in held()]
     show_checkup(remember("checkup", (key, team_id),
                           lambda: checkup(planner, team_id, rosters, typical)),
                  planner, rosters[team_id], free, can_drop, values, names)
@@ -286,6 +287,43 @@ def season(nba: NbaData, ahead: dict[int, float], looks: dict[int, float], every
     planner, theirs = (Planner(outlook(nba, points, ids, games, today), fits(nba),
                                league.starters) for points in (ahead, looks))
     return planner, trade_values(theirs, everyone, free, looks)
+
+
+@dataclass(frozen=True)
+class RestOfSeason:
+    planner: Planner
+    values: dict[int, float]       # trade value, out of 100
+    ahead: dict[int, float]        # the trade formula's points per team game
+    rosters: dict[int, set[int]]
+    free: list[int]                # the best free agents
+    key: tuple                     # changes whenever any of this would
+
+
+def games_left(nba: NbaData, league: League | None) -> pd.DataFrame:
+    games = nba.schedule[nba.schedule["start"] > time.time()]
+    if league and league.last_period:
+        games = games[games["period"] <= league.last_period]
+    return games
+
+
+def rest_of_season(nba: NbaData, league: League, tracker: Tracker, today: dt.date,
+                   version: tuple) -> RestOfSeason | None:
+    """Shared by My team and Trades, so a player's value is the same on both."""
+    games = games_left(nba, league)
+    if games.empty:
+        return None
+    typical = typical_games(nba, tracker)
+    ahead, looks = trade_guesses(nba, tracker)
+    rosters = {t: {x.id for x in team.spots if x.id in typical}
+               for t, team in league.teams.items()}
+    free = sorted((p for p in league.status if p in typical), key=typical.get,
+                  reverse=True)[:FREE_AGENTS]
+    everyone = frozenset().union(*rosters.values())
+    key = (*version, today, len(games), everyone, tuple(free),
+           tuple((t, frozenset(r)) for t, r in rosters.items()))
+    planner, values = remember("season_planner", key, lambda: season(
+        nba, ahead, looks, everyone, free, games, today, league))
+    return RestOfSeason(planner, values, ahead, rosters, free, key)
 
 
 def show_comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planner: Planner,

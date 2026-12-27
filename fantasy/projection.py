@@ -3,10 +3,10 @@
 Learned formula: each of the TERMS times a weight, added up. The weights were learned from past
 seasons by tests/formula_model/train.py and are saved in learned_formula.json.
 
-Slider formula: Projection = Baseline x Who's out x Defense
+Original formula: Projection = Baseline x Who's out x Defense
 
-Tracker reads past games and measures the ingredients. project() combines them, so moving a
-slider never needs the games to be read again.
+Tracker reads past games and measures the ingredients. project() combines them, so trying
+another formula never needs the games to be read again.
 """
 from __future__ import annotations
 
@@ -327,7 +327,7 @@ def terms(f: pd.DataFrame) -> pd.DataFrame:
 
 
 def _learned(f: pd.DataFrame, weights: dict[str, float]) -> pd.DataFrame:
-    """The same steps as the slider formula, so the page can show either one."""
+    """The same steps as the original formula, so the page can show either one."""
     t = terms(f)
     part = pd.DataFrame({k: weights.get(k, 0.0) * t[k] for k in t})
     f["from_minutes"] = part["season_minutes"] + part["recent_minutes"]
@@ -350,7 +350,7 @@ def project(rows: pd.DataFrame, s: Settings = Settings()) -> pd.DataFrame:
     """Add each step of the formula, the projection if they play, and what to expect once the
     chance they sit out is counted."""
     f = rows.copy()
-    f = _learned(f, LEARNED["weights"]) if s.learned else _sliders(f, s)
+    f = _learned(f, LEARNED["weights"]) if s.learned else _original(f, s)
     f["expected"] = f["projection"] * (f["chance"] if "chance" in f else 1.0)
     usable = f["season"] > 0
     f["trend"] = (f["l7"] / f["season"].where(usable, 1) - 1).where(usable, 0.0)
@@ -359,7 +359,7 @@ def project(rows: pd.DataFrame, s: Settings = Settings()) -> pd.DataFrame:
     return f
 
 
-def _sliders(f: pd.DataFrame, s: Settings) -> pd.DataFrame:
+def _original(f: pd.DataFrame, s: Settings) -> pd.DataFrame:
     w = s.weights
 
     def change(kind: str) -> pd.Series:

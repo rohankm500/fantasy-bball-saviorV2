@@ -4,15 +4,9 @@ One exception: who sat out is taken from the box score, as if injury news was pe
 """
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pandas as pd
 
-from .projection import MIN_GAMES, ROTATION_MINUTES, Settings, Tracker, project
-
-VERSIONS = {"Season average only": "season", "Your baseline (season, last 15, last 7)": "baseline",
-            "+ who's out": "with_out", "+ defense (your slider formula)": "projection",
-            "Learned formula": "learned"}
+from .projection import MIN_GAMES, ROTATION_MINUTES, Tracker
 
 
 def replay(logs: pd.DataFrame, last_season: dict[int, tuple] | None = None) -> pd.DataFrame:
@@ -30,16 +24,3 @@ def replay(logs: pd.DataFrame, last_season: dict[int, tuple] | None = None) -> p
                                  **found})
         tracker.add_day(day)
     return pd.DataFrame(rows)
-
-
-def compare(rows: pd.DataFrame, settings: Settings) -> pd.DataFrame:
-    f = project(rows, replace(settings, learned=False))
-    f["learned"] = project(rows, replace(settings, learned=True))["projection"]
-    base = (f["season"] - f["actual"]).abs().mean()
-    out = []
-    for label, column in VERSIONS.items():
-        error = f[column] - f["actual"]
-        out.append({"Version": label, "Average miss": error.abs().mean(),
-                    "Better than season average": 100 * (1 - error.abs().mean() / base),
-                    "Too high or low by": error.mean()})
-    return pd.DataFrame(out)

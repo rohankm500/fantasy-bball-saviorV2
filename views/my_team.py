@@ -12,8 +12,8 @@ from fantasy.injuries import OUT
 from fantasy.projection import Settings, Tracker, upcoming
 from fantasy.team import OPEN_SPOT, Planner
 
-from . import player
-from .league import fits, remember, slots_left, tracker_now, typical_games
+from . import player, roster as players
+from .league import fits, held, remember, slots_left, tracker_now, typical_games
 from .matchup import day, matchup_end, opponent
 
 SLOTS = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F", 7: "SG/SF", 8: "G/F",
@@ -56,6 +56,11 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
                 "who to drop.")
         return
     today = dt.datetime.now(EASTERN).date()
+    if (nba.schedule["start"] > time.time()).any():
+        _, tracker = tracker_now(nba, logs, last_season, version)
+        players.render(nba, league, team_id, tracker, version)
+        st.divider()
+    st.subheader("Moves for this matchup", anchor=False)
     left, right = st.columns([1, 3])
     end = matchup_end(left, "team_end", today)
     s = nba.schedule
@@ -80,12 +85,15 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
                       {today: slots_left(nba, league, team, today)})
     roster = {spot.id for spot in team.active}
 
-    can_drop = [spot.id for spot in team.active if spot.droppable and spot.id in names]
+    holding = held()
+    can_drop = [spot.id for spot in team.active
+                if spot.droppable and spot.id in names and spot.id not in holding]
     keep = right.multiselect(
-        "Never drop", can_drop, format_func=names.get, key=f"keep_{team_id}",
+        "Never drop", can_drop, format_func=names.get,
+        key="_".join(map(str, ["keep", team_id, *sorted(holding)])),
         default=[p for p in best_to_keep(typical, tracker, nba, league, team) if p in can_drop],
         help="Starts with everyone who's better than any free agent. Players ESPN won't let you "
-             "drop are left out already.")
+             "drop, and players you're holding, are left out already.")
     drops = [p for p in can_drop if p not in keep]
     if league.roster_size > len(roster):
         drops.append(OPEN_SPOT)

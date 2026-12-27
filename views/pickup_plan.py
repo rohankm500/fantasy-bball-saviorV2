@@ -12,7 +12,7 @@ from fantasy.pickup_plan import Plan, Scheduler, open_spots
 from fantasy.projection import Settings, upcoming
 from fantasy.team import Planner
 
-from .league import fits, remember, slots_left, tracker_now, typical_games
+from .league import fits, held, remember, slots_left, tracker_now, typical_games
 from .matchup import opponent
 from .my_team import best_to_keep
 
@@ -73,12 +73,16 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         st.write("Not enough games have been played yet to project anyone.")
         return
     names = dict(zip(nba.players["id"], nba.players["name"]))
-    can_drop = [x.id for x in team.active if x.droppable and x.id in names]
+    holding = held()
+    can_drop = [x.id for x in team.active
+                if x.droppable and x.id in names and x.id not in holding]
     keep = c.multiselect(
-        "Never drop", can_drop, format_func=names.get, key=f"plan_keep_{team_id}",
+        "Never drop", can_drop, format_func=names.get,
+        key="_".join(map(str, ["plan_keep", team_id, *sorted(holding)])),
         default=[p for p in best_to_keep(typical_games(nba, tracker), tracker, nba, league, team)
                  if p in can_drop],
-        help="Starts with everyone who's better than any free agent.")
+        help="Starts with everyone who's better than any free agent. Players you're holding on "
+             "the My team tab are left out already.")
     tonight = True
     if start == today and today in set(games["date"]):
         tonight = st.checkbox(

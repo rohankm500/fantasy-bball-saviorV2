@@ -158,26 +158,10 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     if row is not None:
         p = records[row]
         player.popup(p, f"{p['expected']:.1f} projected",
-                     lambda: math(p, absent[p["team"]], names, tracker, settings))
+                     lambda: math(p, absent[p["team"]], names, tracker))
 
 
-def slider_steps(p: dict, settings: Settings) -> list[tuple]:
-    w = settings.weights
-    return [
-        ("Baseline", f"{p['baseline']:.1f}",
-         f"{w['season']:.0%} of season ({p['season']:.1f}) + {w['l15']:.0%} of last 15 "
-         f"({p['l15']:.1f}) + {w['l7']:.0%} of last 7 ({p['l7']:.1f})"),
-        ("Who's out", f"{p['with_out']:.1f}",
-         f"{change(p['whos_out'])}: stars {change(p['star_boost'])}, "
-         f"rest of the team {change(p['team_factor'])}"),
-        ("Defense", f"{p['projection']:.1f}",
-         f"{change(p['defense'])}: {settings.position_share:.0%} vs {POSITIONS[p['pos']]}s "
-         f"({change(p['position_def'])}) + {1 - settings.position_share:.0%} overall "
-         f"({change(p['overall_def'])})"),
-    ]
-
-
-def learned_steps(p: dict) -> list[tuple]:
+def formula_steps(p: dict) -> list[tuple]:
     steps = [
         ("Minutes and form", f"{p['baseline']:.1f}",
          f"{p['from_minutes']:.1f} from {p['rate']:.2f} points a minute and their minutes "
@@ -198,8 +182,8 @@ def learned_steps(p: dict) -> list[tuple]:
     return steps
 
 
-def math(p: dict, absent: list, names: dict, tracker, settings: Settings) -> None:
-    steps = learned_steps(p) if settings.learned else slider_steps(p, settings)
+def math(p: dict, absent: list, names: dict, tracker) -> None:
+    steps = formula_steps(p)
     if p["chance"] < 1:
         steps.append(("Chance to play", f"{p['expected']:.1f}", f"{p['chance']:.0%} to play"))
     st.table(pd.DataFrame(steps, columns=["Step", "Points so far", "How"]).set_index("Step"))
