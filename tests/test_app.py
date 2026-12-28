@@ -110,6 +110,34 @@ def test_rest_of_matchup(fake):
     assert not at.exception and any("No NBA games are left" in w.value for w in at.warning)
 
 
+def test_win_chances(fake):
+    at = open_matchup(fake)
+    assert any("Pick your team" in i.value for i in at.info)
+    table = next(d.value for d in at.dataframe if "Favorite" in d.value)
+    assert len(table) == 1 and set(table.iloc[0][["Favorite", "Underdog"]]) == {"Squad 1", "Squad 2"}
+    at.selectbox(key="team").select(1).run()
+    assert not at.exception
+    assert not any("Favorite" in d.value for d in at.dataframe)      # that was the only matchup
+    scores = [m.value for m in at.metric if m.label == "Score now"]
+    assert scores == ["105", "95"]                                   # the live ones
+    finals = [m.value for m in at.metric if m.label == "Projected final"]
+    assert all(float(f.replace(",", "")) > float(s) for f, s in zip(finals, scores))
+    assert any("10,000 simulations" in c.value for c in at.caption)
+
+
+def test_league_still_loads_without_scores(fake, monkeypatch):
+    real = fake.get
+
+    def get(url, params, **more):
+        if params["view"] == "mMatchupScore":
+            raise espn.requests.ConnectionError("down")
+        return real(url, params=params, **more)
+    monkeypatch.setattr(espn.requests, "get", get)
+    at = open_matchup(fake)
+    assert at.sidebar.subheader[0].value == "League 111"
+    assert any("isn't showing any matchups" in m.value for m in at.markdown)
+
+
 def click_name(at, key, row):
     """What clicking a player's name does. The test tool can't click inside a table."""
     at.session_state["clicked"] = (key, row)

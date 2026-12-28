@@ -150,10 +150,11 @@ def fits(nba: espn.NbaData) -> dict[int, tuple]:
     return dict(zip(nba.players["id"], nba.players["slots"]))
 
 
-def slots_left(nba: espn.NbaData, league: espn.League, team: espn.Team, date: dt.date) -> dict[int, int]:
+def slots_left(nba: espn.NbaData, league: espn.League, team: espn.Team, date: dt.date,
+               now: float | None = None) -> dict[int, int]:
     """Today's lineup slots that aren't taken by someone whose game has started."""
     s = nba.schedule
-    started = s[(s["date"] == date) & (s["start"] <= time.time())]
+    started = s[(s["date"] == date) & (s["start"] <= (now or time.time()))]
     locked = set(started["home"]) | set(started["away"])
     nba_team = dict(zip(nba.players["id"], nba.players["team"]))
     slots = dict(league.starters)

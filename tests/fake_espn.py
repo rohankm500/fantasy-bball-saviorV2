@@ -90,11 +90,19 @@ class FakeEspn:
             kind = "H2H_CATEGORY" if league == "333" else "H2H_POINTS"
             return Reply({"settings": {"name": f"League {league}", "scoringSettings": {
                 "scoringType": kind, "scoringItems": [{"statId": 0, "points": 2.0}]},
+                # Two weeks, so there are games left in it on any day the tests run.
+                "scheduleSettings": {"matchupPeriods": {"4": [4, 5]}},
                 "acquisitionSettings": {"matchupAcquisitionLimit": 1.0,
                                         "matchupLimitPerScoringPeriod": True},
                 "rosterSettings": {"lineupSlotCounts": {
                     "0": 1, "1": 1, "2": 1, "11": 1, "12": 2, "13": 1}}},
                 "status": {"currentMatchupPeriod": 4}})
+        if params["view"] == "mMatchupScore":
+            side = lambda team, points: {"teamId": team, "totalPoints": points, "totalPointsLive":
+                                         points + 5, "pointsByScoringPeriod": {str(DAYS): points}}
+            return Reply({"schedule": [
+                {"matchupPeriodId": 3, "home": side(1, 900.0), "away": side(2, 1.0)},
+                {"matchupPeriodId": 4, "home": side(1, 100.0), "away": side(2, 90.0)}]})
         if params["view"] == ["mTeam", "mRoster"]:
             # Fantasy team 1 has players 100-102 and 200-202, team 2 has 300-302 and 400-402.
             return Reply({"teams": [{"id": i, "name": f"Squad {i}",
