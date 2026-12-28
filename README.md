@@ -1,8 +1,8 @@
-# Fantasy NBA helper
+# Fantasy NBA Savior
 
 [![Tests](https://github.com/rohankm500/fantasy-bball-saviorV2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/rohankm500/fantasy-bball-saviorV2/actions/workflows/tests.yml)
 
-A web app that helps you win an ESPN fantasy basketball league. It tells you who to pick up, which
+I messed up my fantasy basketball team with a bad trade early in the league because I was so shortsighted on beating my friend that I was matched up against. So I attempted to build this as an aid to get out of the punishment my leaguemates say that I am destined for. This is a web app that helps you win an ESPN fantasy basketball league. It tells you who to pick up, which
 trades to offer and how likely you are to win the week, using a projection formula learned from
 90,000+ player games over five NBA seasons.
 
@@ -177,3 +177,6 @@ the next day, plus every test of the formula on past seasons. GitHub updates it 
 ## Good to know
 ESPN's feeds are unofficial and could change without notice. If the app stops loading data,
 `fantasy/espn.py` is the file to fix.
+
+## Next Steps
+I don't like how the trade feature is and I still think it is a little unreliable so my next move is to figure out ways to make this more reliable and allow me to finesse my league mates and build up my team brick by brick.
