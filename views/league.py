@@ -13,7 +13,7 @@ import streamlit as st
 
 from fantasy import espn
 from fantasy.injuries import OUT
-from fantasy.projection import Tracker, track
+from fantasy.projection import EARLY_DAYS, Tracker, track
 
 CACHE_SECONDS = 30 * 60
 MIN_REFRESH_SECONDS = 120   # so one visitor can't make the app hammer ESPN for everyone
@@ -163,10 +163,20 @@ def slots_left(nba: espn.NbaData, league: espn.League, team: espn.Team, date: dt
     return slots
 
 
+WIDELY_ROSTERED = 50     # percent of ESPN leagues
+
+
+def been_hurt(nba: espn.NbaData, tracker: Tracker) -> dict[int, bool]:
+    """Whether an injury explains why someone has hardly played. If they're healthy now but still
+    on most fantasy teams, they've just come back. Otherwise they aren't in the rotation."""
+    late = tracker.days >= EARLY_DAYS
+    return {p: injury in OUT or (late and rostered >= WIDELY_ROSTERED) for p, injury, rostered in
+            zip(nba.players["id"], nba.players["injury"], nba.players["rostered"])}
+
+
 def typical_games(nba: espn.NbaData, tracker: Tracker) -> dict[int, float]:
     """What every player usually scores."""
-    return {pid: tracker.typical(pid, injury in OUT)
-            for pid, injury in zip(nba.players["id"], nba.players["injury"])}
+    return {pid: tracker.typical(pid, hurt) for pid, hurt in been_hurt(nba, tracker).items()}
 
 
 def tracker_now(nba: espn.NbaData, logs: pd.DataFrame, last_season: dict,

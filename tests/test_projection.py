@@ -5,7 +5,8 @@ import pandas as pd
 import pytest
 
 from fantasy import backtest, espn
-from fantasy.projection import LEARNED, TERMS, TRADE, TRADE_TERMS, Settings, project, slate, track, upcoming
+from fantasy.projection import (COMEBACK, COMEBACK_GAME, HEALTHY, LEARNED, TERMS, TRADE,
+                                TRADE_TERMS, Settings, project, slate, track, upcoming)
 
 BASE = dict(gp=20, season=20.0, l15=22.0, l7=25.0, pos_raw=1.0, pos_games=60, overall_def=1.0,
             **{f"{k}_{w}": 0.0 for k in ("star", "same", "rest")
@@ -163,7 +164,7 @@ def test_typical_game():
     assert t.typical(10) == pytest.approx(t.rate(10) * 30)      # 30 minutes every game
     assert t.typical(99) == 20                                  # too early to say: last season
     t.days = 30
-    assert t.typical(99) == 0 and t.typical(99, hurt=True) == 20
+    assert t.typical(99) == 0 and t.typical(99, hurt=True) == pytest.approx(20 * COMEBACK_GAME)
     assert t.typical(98) == t.typical(97) == 0
 
 
@@ -185,8 +186,23 @@ def test_trade_points(monkeypatch):
     assert x["games_missed"] == pytest.approx(x["season_minutes"] / 6)     # missed one of six
     monkeypatch.setitem(TRADE, "players", {"season_average": .5, "games_missed": -.3})
     assert t.trade_points(10) == pytest.approx(20 - .3 * x["games_missed"])
-    assert t.trade_points(99, hurt=True) == pytest.approx(20 * TRADE["usual"])
-    assert t.looks_like(10) == 40 and t.looks_like(99, hurt=True) == 20
+    assert t.trade_points(99) == pytest.approx(20 * TRADE["usual"])      # early in the season
+    assert t.trade_points(99, hurt=True) == pytest.approx(20 * COMEBACK)
+    assert t.looks_like(10) == 40 and t.looks_like(99, hurt=True) == pytest.approx(
+        20 * COMEBACK / HEALTHY)
+
+
+def test_long_injuries_count_against_last_season():
+    logs = small_season()
+    t = track(logs[(logs["id"] != 10) | (logs["period"] <= 3)], 7, {10: (70, 2000, 4200.0)})
+    n = len(t.games[10])
+    assert 0 < n < 5
+    mixed = (5 * 60 + 40 * n) / (5 + n)         # 60 a game last season, 40 in the few this season
+    assert t.comeback(10) == pytest.approx(mixed) and 40 < mixed < 60
+    assert t.trade_points(10, hurt=True) == pytest.approx(COMEBACK * mixed)
+    assert t.looks_like(10, hurt=True) < t.typical(10, hurt=True) < mixed
+    assert t.comeback(11) is None               # has played enough to go by this season
+    assert t.looks_like(11, hurt=True) == t.looks_like(11)
 
 
 def test_saved_trade_formula():

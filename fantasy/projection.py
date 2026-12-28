@@ -33,6 +33,12 @@ NEW_PLAYER_MINUTES = 100    # without a last season, ease toward the league aver
 OPPONENT_CAUTION = 15    # games before an opponent's points allowed are half trusted
 TYPICAL_RECENT = 0.30     # share of recent minutes in a player's typical game (see typical)
 EARLY_DAYS = 14          # days into a season before "hardly played" means something
+# Coming back from a long injury with under MIN_GAMES this season. tests/trade_model/comebacks.py
+# measured these from players who came back in past seasons.
+LAST_SEASON_WORTH = 5    # last season's average counts as this many of this season's games
+COMEBACK_GAME = 0.91     # how much of that they give in the games they play
+COMEBACK = 0.64          # and per team game, because they also miss more. Healthy players give 0.80
+HEALTHY = 0.80
 AWAY_DAYS = 8            # returning: last played this long before the team's latest game
 TRADE = json.loads((Path(__file__).parent / "trade_formula.json").read_text())
 LEARNED = json.loads((Path(__file__).parent / "learned_formula.json").read_text())
@@ -177,30 +183,47 @@ class Tracker:
 
     def typical(self, pid: int, hurt: bool = False) -> float:
         """A normal game from here on, against an average team. In past seasons this was closer
-        to a player's rest-of-season average than their season average was. Last season stands in
-        for players who are hurt, or for everyone early on. A healthy player who still hasn't
-        played much just isn't in the rotation."""
+        to a player's rest-of-season average than their season average was. Early on, last season
+        stands in. Players who've been hurt nearly all season are marked down from that. A healthy
+        player who still hasn't played much just isn't in the rotation."""
         games = self.games.get(pid, [])
         if len(games) >= MIN_GAMES:
             season = sum(g["min"] for g in games) / len(games)
             minutes = (1 - TYPICAL_RECENT) * season + TYPICAL_RECENT * self.recent_minutes(games)
             return self.rate(pid) * minutes
+        if hurt and (comeback := self.comeback(pid)) is not None:
+            return COMEBACK_GAME * comeback
         gp, _, points = self.last_season.get(pid, (0, 0, 0))
-        if gp >= LAST_SEASON_GAMES and (hurt or self.days < EARLY_DAYS):
+        if gp >= LAST_SEASON_GAMES and self.days < EARLY_DAYS:
             return points / gp
         return sum(g["fp"] for g in games) / len(games) if games else 0.0
+
+    def comeback(self, pid: int) -> float | None:
+        """Last season's average mixed with this season's few games, before it's marked down. None
+        if they've played enough this season to go by that, or not enough last season."""
+        games = self.games.get(pid, [])
+        gp, _, points = self.last_season.get(pid, (0, 0, 0))
+        if len(games) >= MIN_GAMES or gp < LAST_SEASON_GAMES:
+            return None
+        return ((LAST_SEASON_WORTH * points / gp + sum(g["fp"] for g in games))
+                / (LAST_SEASON_WORTH + len(games)))
 
     def trade_points(self, pid: int, hurt: bool = False) -> float:
         """What a player should give you per team game for the rest of the season. It's lower than
         a typical game, because everyone misses some."""
+        if hurt and (comeback := self.comeback(pid)) is not None:
+            return COMEBACK * comeback
         if len(self.games.get(pid, [])) < MIN_GAMES:
             return self.typical(pid, hurt) * TRADE["usual"]
         found = self.trade_terms(pid)
         return max(0.0, sum(w * found[k] for k, w in TRADE["players"].items()))
 
     def looks_like(self, pid: int, hurt: bool = False) -> float:
-        """What most people go by: the season average, or a guess if they've hardly played."""
+        """What most people go by: the season average, or a guess if they've hardly played. A long
+        injury takes some off, so it's fair next to a healthy player's season average."""
         games = self.games.get(pid, [])
+        if hurt and (comeback := self.comeback(pid)) is not None:
+            return COMEBACK / HEALTHY * comeback
         if len(games) < MIN_GAMES:
             return self.typical(pid, hurt)
         return sum(g["fp"] for g in games) / len(games)

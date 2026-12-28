@@ -9,13 +9,13 @@ import pandas as pd
 import streamlit as st
 
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
-from fantasy.injuries import OUT, chance
+from fantasy.injuries import chance
 from fantasy.projection import Tracker
 from fantasy.team import Planner
 from fantasy.trade_finder import (MIN_GAIN, MIN_TARGET, MOST_PICKED, Checkup, Idea, Side,
                                   checkup, find, needs, starts, trade_values)
 
-from .league import fits, held, remember, tracker_now, typical_games
+from .league import been_hurt, fits, held, remember, tracker_now, typical_games
 
 FREE_AGENTS = 30
 CLOSE = 2.0      # points a week, too little to call a winner
@@ -273,7 +273,8 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
     st.caption("Values use season averages, because that's what most people go by. Your gain uses "
                "the trade formula, which looks deeper. In tests on past seasons, trades picked "
                "this way really gained about as much as promised on average, but only about 2 in 3 "
-               "helped. No single trade is a sure thing.")
+               "helped. No single trade is a sure thing. Players who've been hurt nearly all "
+               "season are marked down from last season's average.")
 
 
 def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
@@ -367,7 +368,7 @@ def ready(gives: list[int], gets: list[int]) -> bool:
 
 def trade_guesses(nba: NbaData, tracker: Tracker) -> tuple[dict[int, float], dict[int, float]]:
     """What each player should really give you per team game, and what it looks like they will."""
-    hurt = dict(zip(nba.players["id"], nba.players["injury"].isin(OUT)))
+    hurt = been_hurt(nba, tracker)
     return ({p: tracker.trade_points(p, h) for p, h in hurt.items()},
             {p: tracker.looks_like(p, h) for p, h in hurt.items()})
 
