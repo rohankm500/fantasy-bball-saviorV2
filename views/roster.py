@@ -20,7 +20,7 @@ MARKS = {KEEP: "🟢 Keep", CLOSE: "🟡 Close call", UPGRADE: "🔴 Could upgra
 
 def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version: tuple) -> None:
     today = dt.datetime.now(EASTERN).date()
-    season = rest_of_season(nba, league, tracker, today, version)
+    season = rest_of_season(nba, league, tracker, today, version, team_id)
     if season is None or not season.rosters[team_id]:
         return
     st.subheader("Your players", anchor=False)
@@ -42,7 +42,7 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
         back = f", back {p['returns'].month}/{p['returns'].day}" if p["returns"] else ""
         return ("⚠️ Out" if p["injury"] in OUT else "⚠️ Day-to-day") + back
 
-    mine = held() & season.rosters[team_id]
+    mine, labels = held() & season.rosters[team_id], season.labels(team_id)
     st.dataframe(pd.DataFrame({
         "Player": [names[o.id] for o in rows],
         "Trade value": [season.values[o.id] for o in rows],
@@ -52,6 +52,7 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
         "Last 15": [_last(tracker, o.id, 15) for o in rows],
         "Vs free agent": [o.edge for o in rows],
         "Outlook": [MARKS[o.verdict] + (" 📌" if o.id in mine else "") for o in rows],
+        "Label": [labels[o.id].name if o.id in labels else "" for o in rows],
         "Heads up": [injury(o.id) for o in rows]}),
         hide_index=True, width="stretch", height=36 * (len(rows) + 1) + 2, column_config={
             "Trade value": st.column_config.NumberColumn(
@@ -66,6 +67,9 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
             "Season avg": st.column_config.NumberColumn(format="%.1f"),
             "Last 15": st.column_config.NumberColumn(format="%.1f"),
             "Outlook": st.column_config.TextColumn(width=140, help="📌 means you're holding them."),
+            "Label": st.column_config.TextColumn(
+                width=110, help="Sell high means a hot streak that probably won't last, because "
+                                "their minutes haven't gone up. Leaguemates may pay for it."),
             "Heads up": st.column_config.TextColumn(width=130),
             "Vs free agent": st.column_config.NumberColumn(
                 format="%+.0f", help="Points a week you'd lose by swapping this player for the "
@@ -92,7 +96,8 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
                 why = " ".join(reasons(o, names.get(o.instead, "an empty spot"),
                                        season.ahead[o.id]))
                 note = injury(o.id)
-                st.markdown(f"- **{names[o.id]}:** {why}" + (f" {note}." if note else ""))
+                sell = (f" **{labels[o.id].name}:** {labels[o.id].why}." if o.id in labels else "")
+                st.markdown(f"- **{names[o.id]}:** {why}" + (f" {note}." if note else "") + sell)
     st.caption("This looks at the rest of the season. The moves below only look at one matchup, so "
                "they may drop a player who's worth holding. Guesses for one player miss by a lot, "
                "so treat close calls as your call. You can only add each free agent once.")

@@ -247,7 +247,8 @@ def make_trades(job: tuple) -> list[dict]:
         others = {t: r for t, r in enumerate(rosters) if t != me}
         for version, (planner, w, values) in setups.items():
             side = trade_finder.Side(planner, rosters[me], free, w)
-            for idea in trade_finder.find(planner, rosters[me], others, free, values, weights=w):
+            found = trade_finder.find(planner, rosters[me], others, free, values, weights=w)
+            for idea in found.small + found.both:
                 out += [row("suggested", side, o.gives, o.gets, version=version, step=step)
                         for step, o in enumerate(idea.offers)]
     return out
@@ -336,13 +337,13 @@ def main() -> None:
     lines = [
         "# Results", "", f"Made by `train.py` on {today}. Don't edit by hand.", "",
         "Every number is fantasy points a week for your lineup: what it really scored after the "
-        "trade, minus what your old lineup really would have scored.", "",
+        "trade, minus what your old lineup really would have scored. The trades are the ones the "
+        "app would show, so they also had to look good enough to the other team.", "",
         "## Do the suggested trades work?", "",
         f"{label(checks[0])} to {label(checks[-1])}, each judged by formulas that only learned from "
         "earlier seasons.", "", *trade_table(past), "",
         "- **Original:** the app's first formula. It only counted lineup points and assumed "
-        "everyone plays every game. (The first app also only suggested trades that helped both "
-        "teams' lineups.)",
+        "everyone plays every game.",
         "- **Season average:** the learned mix below, but guessing with season averages.",
         "- **Random trades:** any two teams swapping one or two players of similar value.",
         "- The ± is the standard error. The true average is probably within about twice that.", "",

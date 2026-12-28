@@ -3,11 +3,14 @@ import datetime as dt
 import pytest
 
 from fantasy.team import Planner
-from fantasy.trade_finder import (FORMULA, MIN_GAIN, MOST_FAIR, OPENING_FAIRNESS, STEP, Checkup,
-                                  Offer, Side, checkup, find, groups, ladder, needs, starts,
-                                  trade_values)
+from fantasy.trade_finder import (FORMULA, MIN_GAIN, MOST_FAIR, STEP, Checkup, Offer, Rules, Side,
+                                  chance_of_yes, checkup, find, groups, ladder, needs, price_cut,
+                                  starts, trade_values)
 
 LINEUP = {"lineup": 1.0, "points": 0.0}
+YES = {"base": 0.0, "fairness": 3.0, "them": 0.0, "soon": 0.01}
+RULES = Rules(fairness=.95, they_lose=5.0, streak=.25, missed=.25, hurt_team=.25, yes=YES)
+ANYTHING = Rules(fairness=.85, they_lose=1e9, streak=0, missed=0, hurt_team=0, yes=YES)
 
 G, C = (0, 11), (4, 11)     # a guard and a center, who both fit the one UTIL spot
 SLOTS = {0: 1, 4: 1, 11: 1}
@@ -35,22 +38,52 @@ def test_values():
     assert trade_values(hurt, MINE, FREE, {**POINTS, 90: 50})[3] < 100   # doesn't blow up the floor
 
 
+def everything(found):
+    return found.small + found.both
+
+
+def test_value_drops_for_missed_games():
+    p = season(POINTS, FITS)
+    before = trade_values(p, MINE | THEIRS, FREE, POINTS)
+    after = trade_values(p, MINE | THEIRS, FREE, POINTS, {3: price_cut(0.0, .25)})
+    assert after[3] == pytest.approx(.75 * before[3]) and after[1] == before[1]
+    assert price_cut(1.0, .25) == 1 and price_cut(.5, .25) == pytest.approx(.875)
+
+
 def test_trades_between_teams_that_need_each_other():
     p = season(POINTS, FITS)
     # Only two guards fit a lineup, so swapping a guard for a center helps both.
     me = Side(p, MINE, [], LINEUP)
     assert me.change(frozenset({3}), frozenset({13})) == pytest.approx(36 * 7)
     v = trade_values(p, MINE | THEIRS, FREE, POINTS)
-    ideas = find(p, MINE, {2: THEIRS}, FREE, v)
-    assert ideas
-    for idea in ideas:
-        assert idea.target in THEIRS and 2 <= len(idea.offers) <= 3
+    found = find(p, MINE, {2: THEIRS}, FREE, v, rules=RULES)
+    assert found.both
+    for idea in everything(found):
+        assert idea.target in THEIRS and 1 <= len(idea.offers) <= 3
         for o in idea.offers:
             assert o.gives <= MINE and o.gets <= THEIRS and o.you >= MIN_GAIN
             paid, got = (sum(v[x] for x in side) for side in (o.gives, o.gets))
             assert o.fairness == pytest.approx(paid / got)
-    assert all(3 not in o.gives for i in find(p, MINE, {2: THEIRS}, FREE, v, keep=[3])
-               for o in i.offers)
+    assert all(3 not in o.gives for i in everything(
+        find(p, MINE, {2: THEIRS}, FREE, v, keep=[3], rules=RULES)) for o in i.offers)
+
+
+def test_each_section_keeps_its_limits():
+    p = season(POINTS, FITS)
+    v = trade_values(p, MINE | THEIRS, FREE, POINTS)
+    for weights in (None, LINEUP):
+        me, them = (Side(p, r, FREE, weights) for r in (MINE, THEIRS))
+        found = find(p, MINE, {2: THEIRS}, FREE, v, weights=weights, rules=RULES)
+        for ideas, low, high in ((found.small, -5, MIN_GAIN), (found.both, MIN_GAIN, 1e9)):
+            assert [i.offers[0].score for i in ideas] == sorted(
+                (i.offers[0].score for i in ideas), reverse=True)
+            for o in (o for i in ideas for o in i.offers):
+                assert o.you == pytest.approx(me.change(o.gives, o.gets))
+                assert o.them == pytest.approx(them.change(o.gets, o.gives))
+                assert o.you >= MIN_GAIN and o.fairness >= .95 and low <= o.them <= high
+        small, both = ({(o.gives, o.gets) for i in ideas for o in i.offers}
+                       for ideas in (found.small, found.both))
+        assert not small & both
 
 
 def test_offers_include_everyone_you_want_to_trade():
@@ -58,59 +91,76 @@ def test_offers_include_everyone_you_want_to_trade():
     v = trade_values(p, MINE | THEIRS, FREE, POINTS)
     me, worth = Side(p, MINE, FREE), lambda ids: sum(v[q] for q in ids)
     for want in ([3], [2], [2, 3]):
-        ideas = find(p, MINE, {2: THEIRS}, FREE, v, offering=want)
+        found = find(p, MINE, {2: THEIRS}, FREE, v, offering=want, rules=ANYTHING)
+        ideas = everything(found)
         assert all(set(want) <= o.gives and o.you >= MIN_GAIN for i in ideas for o in i.offers)
-        gains = [i.offers[0].you for i in ideas]
-        assert gains == sorted(gains, reverse=True)
-        # The first offer has to be the best of every trade there is.
+        # Whatever is worth the most to send has to be there.
         fair = [(g, t) for g in groups(MINE, min(len(want) + 1, 3), frozenset(want))
-                for t in groups(THEIRS) if worth(t) > 0
-                and OPENING_FAIRNESS <= worth(g) / worth(t) <= MOST_FAIR]
-        best = max((me.change(*trade) for trade in fair), default=0)
-        assert (gains[0] if gains else 0) == pytest.approx(best if best >= MIN_GAIN else 0)
-    assert all(2 not in o.gives for i in find(p, MINE, {2: THEIRS}, FREE, v, [2], offering=[3])
-               for o in i.offers)
+                for t in groups(THEIRS) if worth(t) > 0 and .85 <= worth(g) / worth(t) <= MOST_FAIR]
+        them, soon = Side(p, THEIRS, FREE), Side(p, THEIRS, FREE)
+        best = max((me.change(g, t) * chance_of_yes(worth(g) / worth(t), them.change(t, g),
+                                                    soon.change(t, g), YES)
+                    for g, t in fair if me.change(g, t) >= MIN_GAIN), default=0)
+        assert max((i.offers[0].score for i in ideas), default=0) == pytest.approx(best)
+    assert all(2 not in o.gives for i in everything(
+        find(p, MINE, {2: THEIRS}, FREE, v, [2], offering=[3], rules=RULES)) for o in i.offers)
 
 
 def test_offers_get_everyone_you_want():
     p = season(POINTS, FITS)
     others = {2: {11, 12}, 3: {13}}
     v = trade_values(p, MINE | THEIRS, FREE, POINTS)
-    me, worth = Side(p, MINE, FREE), lambda ids: sum(v[q] for q in ids)
-    lowest = float("-inf")
     for want, teams in (({11}, {2}), ({11, 12}, {2}), ({13}, {3}), ({12, 13}, {2, 3})):
-        ideas = find(p, MINE, others, FREE, v, wanting=want, least=lowest)
-        assert {i.team for i in ideas} <= teams                    # nobody else has them
-        for i in ideas:
-            assert i.target in want
-            assert all(want & others[i.team] <= o.gets for o in i.offers)
-        for team in teams:
-            need = frozenset(want & others[team])
-            fair = [(g, t) for g in groups(MINE, 3) for t in groups(others[team], 2, need)
-                    if worth(t) > 0 and OPENING_FAIRNESS <= worth(g) / worth(t) <= MOST_FAIR]
-            best = max((me.change(*trade) for trade in fair), default=None)
-            found = [i.offers[0].you for i in ideas if i.team == team]
-            assert (max(found) if found else None) == (
-                None if best is None else pytest.approx(best))
-        # Without asking for the price, a deal has to help.
-        assert all(o.you >= MIN_GAIN for i in find(p, MINE, others, FREE, v, wanting=want)
-                   for o in i.offers)
-    both = find(p, MINE, others, FREE, v, wanting={11}, offering={2}, least=lowest)
-    assert all(2 in o.gives and 11 in o.gets for i in both for o in i.offers)
+        for any_price in (False, True):
+            ideas = everything(find(p, MINE, others, FREE, v, wanting=want, rules=RULES,
+                                    any_price=any_price))
+            assert {i.team for i in ideas} <= teams                    # nobody else has them
+            assert ideas or not any_price
+            for i in ideas:
+                assert i.target in want
+                assert all(want & others[i.team] <= o.gets for o in i.offers)
+                assert any_price or all(o.you >= MIN_GAIN for o in i.offers)
+    both = everything(find(p, MINE, others, FREE, v, wanting={11}, offering={2}, rules=RULES,
+                           any_price=True))
+    assert both and all(2 in o.gives and 11 in o.gets for i in both for o in i.offers)
 
 
-def test_both_teams_get_better():
-    p = season(POINTS, FITS)
-    v = trade_values(p, MINE | THEIRS, FREE, POINTS)
-    ideas = find(p, MINE, {2: THEIRS}, FREE, v, both=True, weights=LINEUP)
-    assert ideas
-    me, them = Side(p, MINE, FREE, LINEUP), Side(p, THEIRS, FREE, LINEUP)
-    for o in (o for i in ideas for o in i.offers):
-        assert o.you >= MIN_GAIN and o.them >= MIN_GAIN
-        assert o.you == pytest.approx(me.change(o.gives, o.gets))
-        assert o.them == pytest.approx(them.change(o.gets, o.gives))
-    for i in find(p, MINE, {2: THEIRS}, FREE, v):       # each backup does more for them
-        assert [o.them for o in i.offers] == sorted(o.them for o in i.offers)
+# Everyone fits everywhere, so only points matter. Players 11 to 13 are on the other team.
+ANYWHERE = dict.fromkeys([1, 2, 3, 11, 12, 13, 90, 91], (11,))
+
+
+def hurt_star(star_value, days=70, back=21):
+    """Player 11 is a star who's out for three weeks. Their other two players are out as well."""
+    points = {1: 30, 2: 29, 3: 28, 11: 45, 12: 20, 13: 20, 90: 18, 91: 17}
+    start = dt.date(2026, 1, 1)
+    p = Planner({start + dt.timedelta(n): {q: 0.0 if q in (11, 12, 13) and n < back else float(x)
+                                           for q, x in points.items()} for n in range(days)},
+                ANYWHERE, {11: 3})
+    values = {1: 30, 2: 28, 3: 26, 11: star_value, 12: 2, 13: 2}
+    return p, values
+
+
+def test_a_team_with_many_out_will_sell_a_hurt_star():
+    p, v = hurt_star(29)
+    deal = lambda found: [o for i in found.small for o in i.offers if 11 in o.gets]  # noqa: E731
+    offers = deal(find(p, MINE, {2: THEIRS}, FREE, v, many_out=[2], rules=RULES))
+    assert offers                                   # no hot streak needed, just a healthy player
+    for o in offers:
+        assert o.soon >= MIN_GAIN > o.them and o.you >= MIN_GAIN and o.you_soon < 0
+    # The same team without the injury trouble has no reason to give up that much.
+    assert not deal(find(p, MINE, {2: THEIRS}, FREE, v, rules=RULES))
+
+
+def test_the_duren_trade():
+    """A star with 3 games this season and a role player, for two healthy starters."""
+    points = {1: 32, 2: 30, 3: 28, 11: 33.5, 12: 35, 13: 25, 90: 27, 91: 27}
+    p = season(points, ANYWHERE, 70)
+    values = trade_values(p, MINE | THEIRS, FREE, points, {1: price_cut(3 / 32, .25)})
+    assert 0 < values[1] < trade_values(p, MINE | THEIRS, FREE, points)[1]
+    bad = frozenset({1, 2}), frozenset({11, 12})
+    assert sum(values[q] for q in bad[0]) / sum(values[q] for q in bad[1]) < .8
+    found = find(p, MINE, {2: THEIRS}, FREE, values, rules=RULES)
+    assert bad not in [(o.gives, o.gets) for i in everything(found) for o in i.offers]
 
 
 def test_starts_and_needs():
@@ -133,8 +183,9 @@ def test_groups():
 def test_no_trade_when_nothing_helps():
     p = season(POINTS, FITS)
     v = trade_values(p, MINE | THEIRS, FREE, POINTS)
-    assert find(p, {1, 11, 2}, {2: {12, 13, 3}}, FREE, v, keep=[1, 11, 2]) == []
-    assert find(p, MINE, {2: set()}, FREE, v) == []
+    for found in (find(p, {1, 11, 2}, {2: {12, 13, 3}}, FREE, v, keep=[1, 11, 2]),
+                  find(p, MINE, {2: set()}, FREE, v)):
+        assert found.small == found.both == []
 
 
 def test_uneven_trades_keep_rosters_the_same_size():
@@ -163,19 +214,24 @@ def test_no_credit_for_a_pickup_you_could_make_anyway():
         (40 + 38 + 30 - without_trade) * 7)
 
 
-def offer(you, fairness):
-    return Offer(frozenset({1}), frozenset({11}), you, fairness)
+def offer(you, fairness, them=0.0, yes=1.0):
+    return Offer(frozenset({1}), frozenset({11}), you, fairness, them, yes=yes)
 
 
 def test_offers_get_fairer_and_you_always_gain():
-    steps = ladder([offer(20, .86), offer(18, .90), offer(12, .97), offer(6, 1.1), offer(40, .5),
-                    offer(-2, 1.4), offer(25, 1.2)])
-    assert [o.you for o in steps] == [20, 12, 6]
-    assert steps[0].fairness >= OPENING_FAIRNESS
+    steps = ladder([offer(20, .96), offer(18, 1.0), offer(12, 1.07), offer(6, 1.2), offer(25, 1.3,
+                                                                                         yes=.1)])
+    assert [o.you for o in steps] == [20, 12, 6]          # the 25 has little chance of a yes
     assert all(b.fairness - a.fairness >= STEP - 1e-9 for a, b in zip(steps, steps[1:]))
-    assert ladder([]) == ()
-    steps = ladder([offer(20, .86), offer(12, .97), offer(25, 1.2), offer(9, 1.3)], best_first=True)
-    assert [o.you for o in steps] == [25, 9]
+    assert ladder([]) == () and len(ladder([offer(20, .96)])) == 1      # one good offer is enough
+    assert [o.you for o in ladder([offer(20, 1.0, them=2), offer(9, 1.2, them=1)])] == [20]
+
+
+def test_chance_of_yes():
+    fair = chance_of_yes(1.0, 0, 0, YES)
+    assert fair == .5 and chance_of_yes(1.2, 0, 0, YES) > fair > chance_of_yes(.8, 0, 0, YES)
+    assert chance_of_yes(1.0, 0, 30, YES) > fair and 0 <= chance_of_yes(0, -1e9, 0, YES) < .01
+    assert [offer(1, 1, yes=y).answer for y in (.9, .4, .1)] == ["Likely yes", "Maybe", "Long shot"]
 
 
 def test_trade_formula_adds_lineup_and_points():

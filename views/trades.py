@@ -9,16 +9,61 @@ import pandas as pd
 import streamlit as st
 
 from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
-from fantasy.injuries import chance
-from fantasy.projection import Tracker
+from fantasy.injuries import OUT, chance
+from fantasy.projection import LAST_SEASON_GAMES, LATELY, MIN_GAMES, Tracker
 from fantasy.team import Planner
-from fantasy.trade_finder import (MIN_GAIN, MIN_TARGET, MOST_PICKED, Checkup, Idea, Side,
-                                  checkup, find, needs, starts, trade_values)
+from fantasy.trade_finder import (MANY_OUT, MIN_TARGET, MOST_PICKED, RULES, STARS, Checkup,
+                                  Found, Idea, Side, checkup, find, needs, price_cut,
+                                  starts, trade_values)
 
 from .league import been_hurt, fits, held, remember, tracker_now, typical_games
 
 FREE_AGENTS = 30
-CLOSE = 2.0      # points a week, too little to call a winner
+CLOSE = 2.0      # points a matchup, too little to call a winner
+SELL_HIGH, BUY_LOW = "🔥 Sell high", "🛒 Buy low"
+WANTED = 5       # trade value. Other teams would want them, so trade them instead of dropping them
+MISSED_A_LOT = 0.5   # share of the season. Leaguemates will notice
+
+
+@dataclass(frozen=True)
+class Label:
+    name: str      # SELL_HIGH or BUY_LOW
+    why: str
+
+
+def streak_words(tracker: Tracker, pid: int) -> str:
+    last = tracker.games[pid][-LATELY:]
+    return (f"{sum(g['fp'] for g in last) / len(last):.0f} a game over the last {LATELY}, "
+            f"{tracker.average(pid):.0f} for the season, in about the same minutes")
+
+
+def label_players(nba: NbaData, tracker: Tracker, looks: dict[int, float],
+                  rosters: dict[int, set[int]], out: dict[int, set[int]],
+                  ) -> tuple[dict[int, Label], dict[int, Label]]:
+    """Who to sell high if they're yours, and who to buy low if they aren't."""
+    sell, buy = {}, {}
+    everyone = set().union(*rosters.values())
+    star = min(sorted((looks[p] for p in everyone), reverse=True)[:STARS], default=0.0)
+    returns = dict(zip(nba.players["id"], nba.players["returns"]))
+    for team, roster in rosters.items():
+        for p in roster:
+            streak = tracker.streak(p)
+            if p in out[team]:
+                # How good they are when healthy, going by their better season.
+                gp, _, points = tracker.last_season.get(p, (0, 0, 0))
+                best = max(points / gp if gp >= LAST_SEASON_GAMES else 0.0,
+                           tracker.average(p) if len(tracker.games.get(p, [])) >= MIN_GAMES else 0.0)
+                if len(out[team]) >= MANY_OUT and best >= star:
+                    back = returns.get(p)
+                    buy[p] = Label(BUY_LOW, (
+                        f"a star when healthy ({best:.0f} a game), and their team has "
+                        f"{len(out[team])} players out"
+                        + (f". Expected back {back.month}/{back.day}" if back else "")))
+            elif streak > 0:
+                sell[p] = Label(SELL_HIGH, streak_words(tracker, p))
+            elif streak < 0:
+                buy[p] = Label(BUY_LOW, streak_words(tracker, p))
+    return sell, buy
 
 
 def outlook(nba: NbaData, per_game: dict[int, float], ids: set[int], games: pd.DataFrame,
@@ -38,7 +83,8 @@ def outlook(nba: NbaData, per_game: dict[int, float], ids: set[int], games: pd.D
 
 
 def comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planner: Planner,
-               values: dict[int, float], gives: list[int], gets: list[int]) -> pd.DataFrame:
+               values: dict[int, float], gives: list[int], gets: list[int],
+               labels: dict[int, Label]) -> pd.DataFrame:
     info, rows = nba.players.set_index("id"), []
     for side, ids in (("You give", gives), ("You get", gets)):
         for pid in ids:
@@ -50,7 +96,9 @@ def comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planne
                 "Per game": typical[pid],
                 "Games left": sum(pid in d for d in planner.days.values()),
                 "Rest of season": planner.alone(pid),
-                "Season avg": sum(g["fp"] for g in played) / len(played) if played else None,
+                "Total so far": tracker.so_far(pid),
+                "Season avg": tracker.average(pid) if played else None,
+                **({"Label": labels[pid].name if pid in labels else ""} if labels else {}),
                 "Heads up": "" if p["injury"] == "ACTIVE" else "⚠️ " + (
                     "Day-to-day" if p["injury"] == "DAY_TO_DAY" else "Out")
                     + (f", expected back {back.month}/{back.day}" if back else "")})
@@ -59,16 +107,16 @@ def comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planne
 
 def verdict(name: str, change: float) -> str:
     if abs(change) < CLOSE:
-        return f"**{name}:** about even ({change:+.1f} points a week)."
+        return f"**{name}:** about even ({change:+.1f} points a matchup)."
     return (f"**{name}:** {'better' if change > 0 else 'worse'} by about {abs(change):.1f} "
-            "points a week.")
+            "points a matchup.")
 
 
 def show_checkup(c: Checkup, planner: Planner, mine: set[int], free: list[int],
                  can_drop: list[int], values: dict[int, float], names: dict[int, str]) -> None:
     """What would improve this team, from biggest to smallest."""
     a, b, d = st.columns(3)
-    a.metric("Projected lineup points a week", f"{c.points:,.0f}",
+    a.metric("Projected lineup points a matchup", f"{c.points:,.0f}",
              f"#{c.rank} of {c.teams} in your league", delta_color="off", delta_arrow="off")
     b.metric("Your 7 best players, per game", f"{c.starter:.1f}",
              f"{c.starter - c.league_starter:+.1f} vs league average")
@@ -89,12 +137,12 @@ def show_checkup(c: Checkup, planner: Planner, mine: set[int], free: list[int],
     top, low = c.positions[best], c.positions[worst]
     if low > 0 and top / low - 1 >= 0.05:
         st.markdown(f"- **Aim for a {POSITIONS[best + 1]}.** The same good player would add "
-                    f"{top - low:.0f} more points a week there than at {POSITIONS[worst + 1]}.")
+                    f"{top - low:.0f} more points a matchup there than at {POSITIONS[worst + 1]}.")
     else:
         st.markdown("- **Don't worry about position.** The same good player would help you about "
                     "as much at any spot, so just get the best one.")
     side = Side(planner, mine, [])
-    spare = [p for p in side.spare if values.get(p, 0) >= 5 and p not in held()][:3]
+    spare = [p for p in side.spare if values.get(p, 0) >= WANTED and p not in held()][:3]
     if spare:
         st.markdown("- **Offer these first:** " + ", ".join(
             f"{names[p]} (value {values[p]:.0f})" for p in spare)
@@ -103,7 +151,7 @@ def show_checkup(c: Checkup, planner: Planner, mine: set[int], free: list[int],
     plan = [m for m in planner.plan(mine, free, can_drop, 3, 2 * weeks)] if can_drop else []
     if plan:
         st.markdown("- **Free upgrades, no trade needed:** " + ", ".join(
-            f"{names[m.add]} for {names[m.drop]} ({m.gain / weeks:+.0f} a week)" for m in plan)
+            f"{names[m.add]} for {names[m.drop]} ({m.gain / weeks:+.0f} a matchup)" for m in plan)
             + ". This looks at the rest of the season, so some may be hurt right now.")
 
 
@@ -114,32 +162,68 @@ def load_offer(team_id: int, other: int, gives: list[int], gets: list[int]) -> N
     st.session_state.update({"trade_with": other, f"give_{team_id}": gives, f"get_{other}": gets})
 
 
-def show_idea(idea: Idea, league: League, team_id: int, values: dict[int, float],
-              names: dict[int, str], hurt: set[int], planner: Planner,
-              rosters: dict[int, set[int]], check: Checkup, open_first: bool) -> None:
+def show_idea(idea: Idea, league: League, team_id: int, now: RestOfSeason, tracker: Tracker,
+              names: dict[int, str], hurt: set[int], check: Checkup, open_first: bool) -> None:
+    values, planner, labels = now.values, now.planner, now.labels(team_id)
+
     def side(ids: frozenset) -> str:
         ranked = sorted(ids, key=lambda p: -values.get(p, 0))
         listed = " + ".join(("⚠️ " if p in hurt else "")
+                            + (labels[p].name.split()[0] + " " if p in labels else "")
                             + f"{names[p]} ({values.get(p, 0):.0f})" for p in ranked)
         return listed + (f" = {sum(values.get(p, 0) for p in ids):.0f}" if len(ids) > 1 else "")
 
+    def points(gives: frozenset, gets: frozenset, count) -> str:
+        return " for ".join(f"{sum(map(count, ids)):,.0f}" for ids in (gives, gets))
+
     team, first = league.teams[idea.team].name, idea.offers[0]
     with st.expander(f"{names[idea.target]} from {team}: "
-                     f"{'up to ' if first.you > 0 else ''}{first.you:+.0f} points a week",
+                     f"{first.you:+.0f} points a matchup, {first.answer.lower()}",
                      expanded=open_first):
         st.table(pd.DataFrame([{
             "Offer": LABELS[n], "You give (value)": side(o.gives), "You get (value)": side(o.gets),
-            "For you": f"{o.you:+.0f} a week", "For them": f"{o.them:+.0f} a week",
-            "Looks fair to them": f"{o.fairness:.0%}",
+            "For you": f"{o.you:+.0f} a matchup", "For them": f"{o.them:+.0f} a matchup",
+            "Looks fair to them": f"{o.fairness:.0%}", "Will they accept?": o.answer,
+            "Total points so far": points(o.gives, o.gets, tracker.so_far),
+            "Rest of season": points(o.gives, o.gets, planner.alone),
         } for n, o in enumerate(idea.offers)]).set_index("Offer"))
-        st.markdown(their_side(idea, team, values, names, planner, rosters, check))
+        st.markdown(their_side(idea, team, values, names, planner, now.rosters, check))
+        st.markdown("\n".join(heads_up(idea, team, now, tracker, names, labels)))
         if len(idea.offers) < len(LABELS):
             kind = "backup" if len(idea.offers) == 1 else "third"
             st.caption(f"There's no good {kind} offer here.")
         for n, (o, column) in enumerate(zip(idea.offers, st.columns(len(LABELS)))):
             column.button(f"Check: {LABELS[n].lower()}", width="stretch",
-                          key=f"load_{idea.team}_{idea.target}_{n}", on_click=load_offer,
+                          key=f"load_{idea.team}_{'-'.join(map(str, sorted(o.gives | o.gets)))}",
+                          on_click=load_offer,
                           args=(team_id, idea.team, sorted(o.gives), sorted(o.gets)))
+
+
+def missed_a_lot(ids, tracker: Tracker, names: dict[int, str]) -> list[str]:
+    """Players whose missed games a leaguemate will bring up."""
+    return [f"{names[p]} ({tracker.so_far(p):,.0f} total points in "
+            f"{len(tracker.games.get(p, []))} games)" for p in ids
+            if tracker.share_played(p) <= MISSED_A_LOT]
+
+
+def heads_up(idea: Idea, team: str, now: RestOfSeason, tracker: Tracker, names: dict[int, str],
+             labels: dict[int, Label]) -> list[str]:
+    """Labels, injuries and anything else to know before sending an offer."""
+    first, lines = idea.offers[0], []
+    everyone = sorted({p for o in idea.offers for p in o.gives | o.gets},
+                      key=lambda p: -now.values.get(p, 0))
+    lines += [f"- **{labels[p].name}, {names[p]}:** {labels[p].why}."
+              for p in everyone if p in labels]
+    out = now.out[idea.team]
+    if len(out) >= MANY_OUT:
+        lines.append(f"- **{team} has {len(out)} players out.** Over the next two weeks, the first "
+                     f"offer changes their team by {first.soon:+.0f} a matchup.")
+    if first.gets & out and first.you_soon < 0:
+        lines.append(f"- **You'd wait for this one.** Until they're healthy you'd be short, about "
+                     f"{first.you_soon:+.0f} a matchup over the next two weeks.")
+    if noticed := missed_a_lot(sorted({p for o in idea.offers for p in o.gives}), tracker, names):
+        lines.append(f"- **They may bring up missed games:** {', '.join(noticed)}.")
+    return lines
 
 
 def their_side(idea: Idea, team: str, values: dict[int, float], names: dict[int, str],
@@ -157,16 +241,16 @@ def their_side(idea: Idea, team: str, values: dict[int, float], names: dict[int,
                  + ", ".join(f"{names[p]} {used[p]:.0%}" for p in ranked) + " of games.")
     best = max(o.them for o in idea.offers)
     if best < -CLOSE:
-        lines.append("- **Be ready for a no.** It looks fair by season average, but their team "
-                     "would really get worse.")
-    elif min(o.them for o in idea.offers) >= MIN_GAIN:
+        lines.append("- **Their team gets a little worse** over the rest of the season.")
+    elif min(o.them for o in idea.offers) > 0:
         lines.append("- **Your pitch:** this makes both teams better.")
     return "\n".join(lines)
 
 
-def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
-               rosters: dict[int, set[int]], free: list[int], values: dict[int, float],
-               names: dict[int, str], typical: dict[int, float], key: tuple) -> None:
+def show_ideas(nba: NbaData, league: League, team_id: int, now: RestOfSeason, tracker: Tracker,
+               names: dict[int, str], typical: dict[int, float]) -> None:
+    planner, rosters, values, key = now.planner, now.rosters, now.values, now.key
+    labels = now.labels(team_id)
     left, wanted = st.columns([1, 2])
     middle, right = st.columns(2)
     others = [t for t in rosters if t != team_id]
@@ -178,7 +262,8 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
     wanting = wanted.multiselect(
         "Players you want", sorted(owner, key=lambda p: -values[p]),
         key=f"wanting_{team_id}_{only}",
-        format_func=lambda p: f"{names[p]} ({league.teams[owner[p]].name})" if p in owner
+        format_func=lambda p: f"{names[p]} ({league.teams[owner[p]].name})"
+        + (f" {labels[p].name}" if p in labels else "") if p in owner
         else names.get(p, ""), max_selections=MOST_PICKED, placeholder="Anyone",
         help=f"Pick up to {MOST_PICKED}. Players on the same team come in one deal. If they're on "
              "different teams, you'll get separate deals for each team.")
@@ -199,12 +284,7 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
         right.caption("Also keeping " + ", ".join(names[p] for p in holding)
                       + ", because you're holding them on the My team tab.")
     keep = holding | set(keep)
-    both = st.toggle(
-        "Must help both teams", key="both_teams",
-        help="Only shows trades that make their team better too. They're more likely to say yes, "
-             "but you'll usually gain much less.")
-    asked = (key, team_id, only, frozenset(keep), frozenset(offering), frozenset(wanting),
-             both)
+    asked = (key, team_id, only, frozenset(keep), frozenset(offering), frozenset(wanting))
     if st.button("Find trades", type="primary"):
         st.session_state["ideas_for"] = asked
     if st.session_state.get("ideas_for") != asked:
@@ -212,45 +292,43 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
                    "few seconds.")
         return
 
-    def search(least: float) -> list[Idea]:
-        return find(planner, mine, {t: rosters[t] for t in ([only] if only else others)}, free,
+    def search(any_price: bool = False) -> Found:
+        return find(planner, mine, {t: rosters[t] for t in ([only] if only else others)}, now.free,
                     values, keep, per_team=5 if only or wanting else 2, offering=offering,
-                    wanting=wanting, least=least, both=both)
+                    wanting=wanting, any_price=any_price,
+                    many_out=[t for t in others if len(now.out[t]) >= MANY_OUT])
     with st.spinner("Trying trades…"):
-        ideas = remember("ideas", asked, lambda: search(MIN_GAIN))
-        costly = bool(wanting and not ideas and not both)
+        found = remember("ideas", asked, search)
+        costly = bool(wanting and not found.small and not found.both)
         if costly:      # show the price anyway
-            ideas = remember("costly_ideas", asked, lambda: search(float("-inf")))
+            found = remember("costly_ideas", asked, lambda: search(any_price=True))
     who = " + ".join(names[p] for p in wanting)
+    ideas = found.small + found.both
     if not ideas:
-        if both:
-            st.write("No trade here helps both teams. Turn off **Must help both teams** to see "
-                     "trades that only have to look fair to them.")
-        elif wanting:
+        if wanting:
             st.write(f"I couldn't find a deal for {who} that would look fair to them. You may not "
                      "have enough trade value to offer, or everyone you'd need to offer is on your "
                      "won't trade or holding lists.")
         elif offering:
             st.write(f"No trade with {' and '.join(names[p] for p in offering)} helps you and "
-                     "still looks fair to them, so you're better off keeping "
+                     "still has a real chance with them, so you're better off keeping "
                      f"{'them' if len(offering) > 1 else 'that player'}. You could also try "
                      "another team, or allow more of your players.")
         else:
-            st.write("No trade here helps you and still looks fair to them. Try another team, or "
-                     "allow more of your players.")
+            st.write("No trade here helps you and still has a real chance with them. Try another "
+                     "team, or allow more of your players.")
         return
     if costly:
-        st.warning(f"No fair deal for {who} helps you. These are the ones that cost you the least.")
+        st.warning(f"No realistic deal for {who} helps you. These cost you the least, or gain you "
+                   "the most, but may be a hard sell.")
     elif wanting:
-        st.markdown(f"**Best deals to get {who}**, from the most you'd gain down:")
-        teams = {owner[p] for p in wanting}
-        missing = teams - {i.team for i in ideas}
+        st.markdown(f"**Best deals to get {who}:**")
+        missing = {owner[p] for p in wanting} - {i.team for i in ideas}
         if missing:
-            st.caption("No deal that helps you with "
+            st.caption("No realistic deal that helps you with "
                        + " or ".join(league.teams[t].name for t in missing) + ".")
     elif offering:
-        st.markdown(f"**Best returns for {' + '.join(names[p] for p in offering)}**, from the most "
-                    "you'd gain down:")
+        st.markdown(f"**Best returns for {' + '.join(names[p] for p in offering)}:**")
     if offering:
         small = [names[p] for p in offering if values[p] < MIN_TARGET]
         if small:
@@ -258,23 +336,53 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
                        "can find about the same in free agency. Most of the return comes from the "
                        "other players in the deal.")
     hurt = set(nba.players.loc[nba.players["injury"] != "ACTIVE", "id"])
-    for n, idea in enumerate(ideas):
-        check = remember(f"checkup_{idea.team}", (key, idea.team),
-                         lambda idea=idea: checkup(planner, idea.team, rosters, typical))
-        show_idea(idea, league, team_id, values, names, hurt, planner, rosters, check, n == 0)
-    st.caption("⚠️ means hurt right now. Their value already leaves out games they should miss. "
-               "**Looks fair to them** is the value they get for the value they give up. Over 100% "
-               "means they get more. **For them** is what it would really do for their team. Most "
-               "of what you gain, they lose.")
-    st.caption("Values are out of 100, the most valuable player in your league. 0 is no better than "
-               "a free agent. Each backup offer is fairer to the other team and "
-               "does at least as much for them. "
-               "Don't go past the last one.")
-    st.caption("Values use season averages, because that's what most people go by. Your gain uses "
-               "the trade formula, which looks deeper. In tests on past seasons, trades picked "
-               "this way really gained about as much as promised on average, but only about 2 in 3 "
-               "helped. No single trade is a sure thing. Players who've been hurt nearly all "
-               "season are marked down from last season's average.")
+
+    def show(ideas: list[Idea], open_first: bool) -> None:
+        for n, idea in enumerate(ideas):
+            check = remember(f"checkup_{idea.team}", (key, idea.team),
+                             lambda idea=idea: checkup(planner, idea.team, rosters, typical))
+            show_idea(idea, league, team_id, now, tracker, names, hurt, check,
+                      open_first and n == 0)
+    if costly:
+        show(ideas, True)
+    else:
+        st.markdown("#### Realistic small wins")
+        lose = ("" if RULES.they_lose >= 1000 else
+                f" They lose {RULES.they_lose:.0f} a matchup at most, unless they have {MANY_OUT} or "
+                "more players out and it helps them right now."
+                if RULES.they_lose else " Their team doesn't lose anything, unless it has "
+                f"{MANY_OUT} or more players out and gets help right now.")
+        st.caption("You gain, and it still looks fair to them." + lose)
+        if found.small:
+            show(found.small, True)
+        else:
+            st.write("None right now.")
+        st.markdown("#### Helps both teams")
+        st.caption("Their team gets better for the rest of the season too. Some weeks there are none.")
+        if found.both:
+            show(found.both, not found.small)
+        else:
+            st.write("None right now. That's common, because most of what one team gains the other "
+                     "team loses.")
+    st.caption("A matchup here means 7 days. The best mix of points for you and a chance they "
+               "accept comes first, and each backup offer is fairer to them. Totals are what you "
+               "give for what you get. ⚠️ means hurt right now.")
+    st.caption("**Will they accept?** is a guess, learned from made-up managers in past seasons. It "
+               "doesn't know your friends. About 4 in 10 trades that look good still don't work "
+               "out, so no single trade is a sure thing.")
+
+
+def explain_value() -> None:
+    with st.popover("What's trade value?"):
+        st.markdown(
+            "How much better a player is than a free agent, out of 100. The most valuable player in "
+            "your league is 100, and 0 is no better than a free agent. **It isn't fantasy points.**\n\n"
+            "- It starts with their season average, and the games left after they're expected back.\n"
+            f"- Players lose up to {RULES.missed:.0%} for games they've already missed.\n"
+            "- Players hurt most of the season are judged partly by last season.\n"
+            "- A streak that probably won't last moves it a little.\n"
+            f"- Hurt players on another team with {MANY_OUT} or more players out lose "
+            f"{RULES.hurt_team:.0%}, because that team needs healthy players now.")
 
 
 def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
@@ -299,24 +407,26 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         if ready(gives, gets):
             ahead, _ = trade_guesses(nba, tracker)
             planner = Planner(outlook(nba, ahead, {*gives, *gets}, games, today), fits(nba), {})
-            show_comparison(nba, tracker, typical, planner, {}, gives, gets, last)
+            show_comparison(nba, tracker, typical, planner, {}, gives, gets, {}, last)
         return
     others = [t for t in league.teams if t != team_id]
     if not others:
         st.info("There's no other team in this league to trade with.")
         return
 
-    now = rest_of_season(nba, league, tracker, today, version)
+    now = rest_of_season(nba, league, tracker, today, version, team_id)
     planner, values, rosters, free, key = now.planner, now.values, now.rosters, now.free, now.key
 
     st.subheader("What would help your team", anchor=False)
     can_drop = [x.id for x in mine.spots
-                if x.droppable and x.id in names and x.id not in held()]
+                if x.droppable and x.id in names and x.id not in held()
+                and values.get(x.id, 0) < WANTED]
     show_checkup(remember("checkup", (key, team_id),
                           lambda: checkup(planner, team_id, rosters, typical)),
                  planner, rosters[team_id], free, can_drop, values, names)
     st.subheader("Trades to offer", anchor=False)
-    show_ideas(nba, league, team_id, planner, rosters, free, values, names, typical, key)
+    explain_value()
+    show_ideas(nba, league, team_id, now, tracker, names, typical)
 
     st.subheader("Check any trade", anchor=False)
     left, right = st.columns(2)
@@ -339,12 +449,23 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
             notes.append(f"{who} would pick up {', '.join(names[p] for p in added)}")
         if dropped:
             notes.append(f"{who} would drop {', '.join(names[p] for p in dropped)}")
-    paid, got = (sum(values.get(p, 0) for p in ids) for ids in (gives, gets))
-    st.markdown(f"**Trade value:** you give {paid:.0f} and get {got:.0f}.")
+    for title, count in (("Trade value", lambda p: values.get(p, 0)),
+                         ("Total points so far", tracker.so_far),
+                         ("Rest of season", planner.alone)):
+        paid, got = (sum(map(count, ids)) for ids in (gives, gets))
+        st.markdown(f"**{title}:** you give {paid:,.0f} and get {got:,.0f}.")
+    st.markdown(f"**Players out:** {len(now.out[team_id])} for you, {len(now.out[other_id])} for "
+                f"{theirs.name}.")
+    labels = now.labels(team_id)
+    for p in (*gives, *gets):
+        if p in labels:
+            st.markdown(f"- **{labels[p].name}, {names[p]}:** {labels[p].why}.")
+    if noticed := missed_a_lot(gives, tracker, names):
+        st.markdown(f"- **They may bring up missed games:** {', '.join(noticed)}.")
     if notes:
         st.caption(f"To keep rosters the same size, this assumes {'; '.join(notes)}. A trade isn't "
                    "given credit for a pickup you could make anyway.")
-    show_comparison(nba, tracker, typical, planner, values, gives, gets, last)
+    show_comparison(nba, tracker, typical, planner, values, gives, gets, labels, last)
 
 
 GIVE, GET = "You give (pick one or more)", "You get (pick one or more)"
@@ -367,20 +488,22 @@ def ready(gives: list[int], gets: list[int]) -> bool:
 
 
 def trade_guesses(nba: NbaData, tracker: Tracker) -> tuple[dict[int, float], dict[int, float]]:
-    """What each player should really give you per team game, and what it looks like they will."""
+    """What each player should really give you per team game, and what other managers expect from
+    them in a game they play."""
     hurt = been_hurt(nba, tracker)
     return ({p: tracker.trade_points(p, h) for p, h in hurt.items()},
-            {p: tracker.looks_like(p, h) for p, h in hurt.items()})
+            {p: tracker.looks_like(p, h, RULES.streak) for p, h in hurt.items()})
 
 
 def season(nba: NbaData, ahead: dict[int, float], looks: dict[int, float], everyone: frozenset,
            free: list[int], games: pd.DataFrame, today: dt.date, league: League,
-           ) -> tuple[Planner, dict[int, float]]:
-    """The rest of the season as the trade formula sees it, and values as other teams see them."""
+           left: dict[int, float]) -> tuple[Planner, dict[int, float]]:
+    """The rest of the season as the trade formula sees it, and values as other teams see them.
+    left is the share of a player's value that's left after any cuts."""
     ids = set(everyone) | set(free)
     planner, theirs = (Planner(outlook(nba, points, ids, games, today), fits(nba),
                                league.starters) for points in (ahead, looks))
-    return planner, trade_values(theirs, everyone, free, looks)
+    return planner, trade_values(theirs, everyone, free, looks, left)
 
 
 @dataclass(frozen=True)
@@ -390,7 +513,15 @@ class RestOfSeason:
     ahead: dict[int, float]        # the trade formula's points per team game
     rosters: dict[int, set[int]]
     free: list[int]                # the best free agents
+    out: dict[int, set[int]]       # each team's players who are out
+    sell: dict[int, Label]         # for players on your team
+    buy: dict[int, Label]          # and for everyone else's
     key: tuple                     # changes whenever any of this would
+
+    def labels(self, team_id: int) -> dict[int, Label]:
+        mine = self.rosters[team_id]
+        return ({p: x for p, x in self.sell.items() if p in mine}
+                | {p: x for p, x in self.buy.items() if p not in mine})
 
 
 def games_left(nba: NbaData, league: League | None) -> pd.DataFrame:
@@ -401,7 +532,7 @@ def games_left(nba: NbaData, league: League | None) -> pd.DataFrame:
 
 
 def rest_of_season(nba: NbaData, league: League, tracker: Tracker, today: dt.date,
-                   version: tuple) -> RestOfSeason | None:
+                   version: tuple, team_id: int) -> RestOfSeason | None:
     """Shared by My team and Trades, so a player's value is the same on both."""
     games = games_left(nba, league)
     if games.empty:
@@ -413,21 +544,29 @@ def rest_of_season(nba: NbaData, league: League, tracker: Tracker, today: dt.dat
     free = sorted((p for p in league.status if p in typical), key=typical.get,
                   reverse=True)[:FREE_AGENTS]
     everyone = frozenset().union(*rosters.values())
-    key = (*version, today, len(games), everyone, tuple(free),
+    injured = set(nba.players.loc[nba.players["injury"].isin(OUT), "id"])
+    out = {t: r & injured for t, r in rosters.items()}
+    hurting = {p for t, ids in out.items() if t != team_id and len(ids) >= MANY_OUT for p in ids}
+    left = {p: price_cut(tracker.share_played(p)) * (1 - RULES.hurt_team * (p in hurting))
+            for p in everyone}
+    key = (*version, today, team_id, len(games), everyone, tuple(free),
            tuple((t, frozenset(r)) for t, r in rosters.items()))
     planner, values = remember("season_planner", key, lambda: season(
-        nba, ahead, looks, everyone, free, games, today, league))
-    return RestOfSeason(planner, values, ahead, rosters, free, key)
+        nba, ahead, looks, everyone, free, games, today, league, left))
+    return RestOfSeason(planner, values, ahead, rosters, free, out,
+                        *label_players(nba, tracker, looks, rosters, out), key)
 
 
 def show_comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planner: Planner,
                     values: dict[int, float], gives: list[int], gets: list[int],
-                    last: dt.date) -> None:
+                    labels: dict[int, Label], last: dt.date) -> None:
     number = st.column_config.NumberColumn(format="%.1f")
     whole = st.column_config.NumberColumn(format="%.0f")
-    st.dataframe(comparison(nba, tracker, typical, planner, values, gives, gets), hide_index=True,
-                 width="stretch", column_config={"Per game": number, "Season avg": number,
-                                                 "Rest of season": whole, "Trade value": whole})
+    st.dataframe(comparison(nba, tracker, typical, planner, values, gives, gets, labels),
+                 hide_index=True, width="stretch",
+                 column_config={"Per game": number, "Season avg": number,
+                                "Rest of season": whole, "Trade value": whole,
+                                "Total so far": whole})
     st.caption(f"Through {last:%B} {last.day}. Per game is a normal game when they play. Rest of "
                "season is lower than that times games left, because everyone misses some. Players "
                "who are out count from the day ESPN expects them back.")

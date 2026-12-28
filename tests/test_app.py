@@ -1,6 +1,7 @@
 """Runs the real page against the made-up season."""
 import datetime as dt
 
+import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from fantasy import espn
@@ -231,6 +232,10 @@ def test_trades(fake):
     assert any(t.startswith("**Trade value:** you give") for t in text)
     f = next(d.value for d in at.dataframe if "Side" in d.value)
     assert list(f["Side"]) == ["You give", "You give", "You get"] and "Trade value" in f
+    assert (f["Total so far"] > f["Season avg"]).all()
+    for title in ("Total points so far", "Rest of season"):
+        assert any(t.startswith(f"**{title}:** you give") for t in text)
+    assert any(t.startswith("**Players out:** 1 for you, 0 for Squad 2") for t in text)
 
 
 def test_trade_ideas(fake):
@@ -241,15 +246,15 @@ def test_trade_ideas(fake):
     assert not any("Check:" in b.label for b in at.button)       # nothing until it's asked for
     press(at, "Find trades").click().run()
     assert not at.exception
-    if any("For them" in t.value for t in at.table):
-        assert any("needs:**" in m.value and "start them" in m.value for m in at.markdown)
-    at.toggle(key="both_teams").set_value(True).run()
-    press(at, "Find trades").click().run()
-    assert not at.exception
-    for t in (t.value for t in at.table if "For them" in t.value):
-        assert not t["For them"].str.startswith("-").any()
-    at.toggle(key="both_teams").set_value(False).run()
-    press(at, "Find trades").click().run()
+    said = [m.value for m in at.markdown]
+    offers = [t.value for t in at.table if "For them" in t.value]
+    if offers:
+        assert any("needs:**" in m and "start them" in m for m in said)
+        assert any("Helps both teams" in m for m in said) and any("small wins" in m for m in said)
+    for t in offers:
+        assert t["Will they accept?"].isin(["Likely yes", "Maybe", "Long shot"]).all()
+        assert not t["For you"].str.startswith("-").any()
+        assert t["Total points so far"].str.contains(" for ").all()
     checks = [b for b in at.button if b.label.startswith("Check:")]
     if checks:                                                   # loads the offer below
         checks[0].click().run()
@@ -258,6 +263,27 @@ def test_trade_ideas(fake):
         assert any(m.value.startswith("**You:**") for m in at.markdown)
     else:
         assert any("No trade here" in m.value for m in at.markdown)
+
+
+def test_buy_low_and_sell_high():
+    from types import SimpleNamespace
+
+    from fantasy.projection import Tracker
+    from views.trades import BUY_LOW, SELL_HIGH, label_players
+    t = Tracker({5: (70, 2000, 2800.0)})
+    for pid, last in ((1, 45.0), (2, 15.0), (3, 45.0), (4, 30.0)):
+        t.team[pid] = 1
+        t.games[pid] = [{"fp": 30.0, "min": 30.0}] * 14 + [{"fp": last, "min": 30.0}] * 7
+    nba = SimpleNamespace(players=pd.DataFrame(
+        {"id": range(1, 8), "returns": [None] * 4 + [dt.date(2027, 1, 9)] + [None] * 2}))
+    looks = {1: 35.0, 2: 25.0, 3: 35.0, 4: 30.0, 5: 30.0, 6: 5.0, 7: 5.0}
+    rosters = {1: {1, 2}, 2: {3, 4, 5, 6, 7}}
+    sell, buy = label_players(nba, t, looks, rosters, {1: set(), 2: {5, 6, 7}})
+    assert set(sell) == {1, 3} and sell[1].name == SELL_HIGH and "45 a game" in sell[1].why
+    assert set(buy) == {2, 5} and buy[5].name == BUY_LOW                 # 40 a game last season
+    assert "3 players out" in buy[5].why and "1/9" in buy[5].why
+    _, buy = label_players(nba, t, looks, rosters, {1: set(), 2: {5}})   # one injury isn't many
+    assert set(buy) == {2}
 
 
 def test_players_you_want_to_trade(fake):
@@ -286,7 +312,7 @@ def test_players_you_want(fake):
     offers = [t.value for t in at.table if "You get (value)" in t.value]
     assert all(t["You get (value)"].str.contains("Player 300").all() for t in offers)
     said = [m.value for m in at.markdown] + [w.value for w in at.warning]
-    assert any("Player 300" in m and ("Best deals to get" in m or "No fair deal" in m) if offers
+    assert any("Player 300" in m and ("Best deals to get" in m or "No realistic deal" in m) if offers
                else "couldn't find a deal for Player 300" in m for m in said)
 
 

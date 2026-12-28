@@ -1,0 +1,17 @@
+{
+  "made_on": "2026-12-28",
+  "learned": false,
+  "rules": {
+    "fairness": 0.95,
+    "they_lose": 5.0,
+    "streak": 0.25,
+    "missed": 0.25,
+    "hurt_team": 0.25,
+    "yes": {
+      "base": -0.6504,
+      "fairness": 2.7676,
+      "them": 0.0034,
+      "soon": 0.0068
+    }
+  }
+}

@@ -5,8 +5,8 @@ import pandas as pd
 import pytest
 
 from fantasy import backtest, espn
-from fantasy.projection import (COMEBACK, COMEBACK_GAME, HEALTHY, LEARNED, TERMS, TRADE,
-                                TRADE_TERMS, Settings, project, slate, track, upcoming)
+from fantasy.projection import (COMEBACK, COMEBACK_GAME, LEARNED, TERMS, TRADE,
+                                TRADE_TERMS, Settings, Tracker, project, slate, track, upcoming)
 
 BASE = dict(gp=20, season=20.0, l15=22.0, l7=25.0, pos_raw=1.0, pos_games=60, overall_def=1.0,
             **{f"{k}_{w}": 0.0 for k in ("star", "same", "rest")
@@ -189,7 +189,7 @@ def test_trade_points(monkeypatch):
     assert t.trade_points(99) == pytest.approx(20 * TRADE["usual"])      # early in the season
     assert t.trade_points(99, hurt=True) == pytest.approx(20 * COMEBACK)
     assert t.looks_like(10) == 40 and t.looks_like(99, hurt=True) == pytest.approx(
-        20 * COMEBACK / HEALTHY)
+        20 * COMEBACK_GAME)
 
 
 def test_long_injuries_count_against_last_season():
@@ -200,9 +200,43 @@ def test_long_injuries_count_against_last_season():
     mixed = (5 * 60 + 40 * n) / (5 + n)         # 60 a game last season, 40 in the few this season
     assert t.comeback(10) == pytest.approx(mixed) and 40 < mixed < 60
     assert t.trade_points(10, hurt=True) == pytest.approx(COMEBACK * mixed)
-    assert t.looks_like(10, hurt=True) < t.typical(10, hurt=True) < mixed
+    assert t.looks_like(10, hurt=True) == t.typical(10, hurt=True) == pytest.approx(
+        COMEBACK_GAME * mixed)
+    assert t.so_far(10) == 40 * n and t.share_played(10) == pytest.approx(n / 6)
     assert t.comeback(11) is None               # has played enough to go by this season
     assert t.looks_like(11, hurt=True) == t.looks_like(11)
+
+
+def streaky(last, minutes=30.0, games=21):
+    t = Tracker({1: (70, 2000, 4200.0)})
+    t.days = t.team_games[1] = games
+    t.team[1] = 1
+    t.games[1] = ([{"fp": 30.0, "min": 30.0}] * (games - 7) + [{"fp": last, "min": minutes}] * 7)
+    return t
+
+
+def test_streaks_that_probably_wont_last():
+    for last, sign in ((45.0, 1), (15.0, -1)):
+        t = streaky(last)
+        average = (30 * 14 + last * 7) / 21
+        assert t.streak(1) == pytest.approx(last / average - 1) and t.streak(1) * sign > 0
+        assert t.looks_like(1) == pytest.approx(average)
+        assert t.looks_like(1, streak_counts=.25) == pytest.approx(average + .25 * (last - average))
+        assert t.trade_points(1) == streaky(last).trade_points(1)
+        moved = streaky(last, 30 + 6 * sign)            # playing time explains it, so it may last
+        assert moved.streak(1) == 0 and moved.looks_like(1, streak_counts=.25) == pytest.approx(
+            average)
+    assert streaky(31.0).streak(1) == 0 and streaky(45.0, games=13).streak(1) == 0
+
+
+def test_hurt_most_of_the_season_still_counts_last_season():
+    t = streaky(30.0, games=14)                          # 30 a game now, 60 last season
+    t.team_games[1] = 50
+    mixed = (5 * 60 + 14 * 30) / 19
+    assert t.looks_like(1, hurt=True) == pytest.approx(COMEBACK_GAME * mixed)
+    assert t.looks_like(1) == 30                         # healthy, so this is who they are now
+    t.team_games[1] = 28
+    assert t.looks_like(1, hurt=True) == 30              # played half of it, enough to go by
 
 
 def test_saved_trade_formula():
