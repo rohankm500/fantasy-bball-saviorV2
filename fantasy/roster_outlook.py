@@ -82,7 +82,8 @@ def reasons(o: Outlook, instead: str, points: float) -> list[str]:
         found = [f"About even with {instead}, the best free agent for that spot."]
     if o.games < MIN_GAMES:
         return [*found, f"Only {o.games} game{'s' if o.games != 1 else ''} this season, so this is "
-                        "mostly a guess from last season."]
+                        "mostly a guess from last season. It's marked down, because players coming "
+                        "back from long injuries usually give less."]
     if o.cut_short is not None:
         found.append(f"Left the last game early ({o.cut_short:.0f} minutes), which drags this "
                      f"down. Without that game the projection would be {o.without_it:.1f}, not "

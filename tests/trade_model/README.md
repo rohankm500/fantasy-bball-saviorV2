@@ -17,6 +17,9 @@ That only tests, and updates `results.md`. It takes about 4 minutes. Add `--save
 formula to the app. It refuses unless the new formula clearly beats the original, helps in every season
 it's tested on, and guesses players better too.
 
+`comebacks.py` measures how players do after missing nearly all season so far. It takes a few seconds,
+and the `COMEBACK` numbers in `fantasy/projection.py` come from it.
+
 Past seasons are shared with the [formula model](../formula_model). A dated copy of every test goes in
 `track_record/trade_tests/`.
 

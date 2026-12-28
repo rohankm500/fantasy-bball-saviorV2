@@ -65,7 +65,12 @@ the players they get. Most of what you gain, they lose, so **Must help both team
 smaller trades.
 
 The first offer is the best for you that still looks reasonable. Each backup is fairer to the other
-team and does at least as much for them. The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its
+team and does at least as much for them.
+
+Players who've been hurt nearly all season are marked down from last season's average, because in past
+seasons players coming back like that gave less ([how that was measured](tests/trade_model/comebacks.py)).
+
+The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its
 [results](tests/trade_model/results.md).
 
 **My team** lists every player with their trade value, what the formula expects from them, and how much
