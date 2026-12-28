@@ -1,6 +1,6 @@
 # Results
 
-Made by `train.py` on 2026-12-26. Don't edit by hand.
+Made by `train.py` on 2026-12-27. Don't edit by hand.
 
 Every number is fantasy points a week for your lineup: what it really scored after the trade, minus what your old lineup really would have scored.
 
@@ -10,9 +10,9 @@ Every number is fantasy points a week for your lineup: what it really scored aft
 
 | Trades | Tried | Promised | Really gained | Helped |
 |---|---|---|---|---|
-| Original | 795 | +20.5 | +8.0 ± 4.6 | 55% |
-| Season average | 810 | +16.1 | +3.0 ± 6.0 | 54% |
-| Learned formula | 809 | +23.8 | +21.1 ± 6.5 | 65% |
+| Original | 790 | +20.3 | +8.6 ± 4.6 | 56% |
+| Season average | 810 | +16.0 | +2.4 ± 5.8 | 54% |
+| Learned formula | 809 | +23.4 | +19.4 ± 6.5 | 64% |
 | Random trades | 3,510 | – | +2.2 ± 1.1 | 52% |
 
 - **Original:** the app's first formula. It only counted lineup points and assumed everyone plays every game. (The first app also only suggested trades that helped both teams' lineups.)
@@ -20,7 +20,7 @@ Every number is fantasy points a week for your lineup: what it really scored aft
 - **Random trades:** any two teams swapping one or two players of similar value.
 - The ± is the standard error. The true average is probably within about twice that.
 
-The learned formula by season: 2023-24 +9.5, 2024-25 +16.8, 2025-26 +37.1.
+The learned formula by season: 2023-24 +10.4, 2024-25 +14.7, 2025-26 +32.9.
 
 ### 2026-27 so far
 
@@ -28,10 +28,10 @@ Trades made 20 and 30 game days in, scored on the games since. Only two days, so
 
 | Trades | Tried | Promised | Really gained | Helped |
 |---|---|---|---|---|
-| Original | 180 | +33.7 | +10.6 ± 5.6 | 56% |
-| Season average | 180 | +25.3 | +2.8 ± 0.8 | 52% |
-| Learned formula | 180 | +31.9 | +33.8 ± 16.3 | 71% |
-| Random trades | 780 | – | +5.5 ± 6.0 | 53% |
+| Original | 180 | +32.8 | +16.1 ± 13.9 | 61% |
+| Season average | 180 | +24.5 | +9.4 ± 4.7 | 58% |
+| Learned formula | 180 | +31.6 | +28.5 ± 7.3 | 69% |
+| Random trades | 780 | – | +5.7 ± 5.7 | 54% |
 
 ## The formula
 
