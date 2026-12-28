@@ -1,9 +1,11 @@
 """Finds trades worth offering, with two sweeter offers ready if the first is turned down.
 
-Two different questions, with two different answers:
+Three different questions, with three different answers:
 - What will it do for you? The trade formula: some of the change in your best lineups, plus some of
   the change in all the points on your roster. tests/trade_model learned how much of each from what
   trades in past seasons really did.
+- What will it do for them? The same formula, from their side. Most of what you gain, they lose, so
+  trades that help both teams are rarer and smaller.
 - Will it look fair to them? Trade value, from season averages, because that's what most people go
   by. It's how much a player adds over a free agent, out of 100, the league's most valuable player.
 """
@@ -125,6 +127,7 @@ class Offer:
     gets: frozenset
     you: float        # points a week, by the trade formula
     fairness: float   # trade value they get / trade value they give up
+    them: float = 0.0   # points a week for their team, by the same formula
 
 
 @dataclass(frozen=True)
@@ -135,11 +138,13 @@ class Idea:
 
 
 def ladder(offers: list[Offer], best_first: bool = False,
-           least: float = MIN_GAIN) -> tuple[Offer, ...]:
-    """An opening offer and up to two backups, each fairer to them than the last. Picks the set
+           least: float = MIN_GAIN, least_them: float = float("-inf")) -> tuple[Offer, ...]:
+    """An opening offer and up to two backups. Each is fairer to them than the last, and does at
+    least as much for their team. Picks the set
     with the most backups, then the one that's best for you. With best_first, it always opens with
     whatever gains you the most."""
-    good = sorted((o for o in offers if o.fairness >= OPENING_FAIRNESS and o.you >= least),
+    good = sorted((o for o in offers if o.fairness >= OPENING_FAIRNESS and o.you >= least
+                   and o.them >= least_them),
                   key=lambda o: o.fairness)
     best: tuple[Offer, ...] = ()
 
@@ -154,7 +159,7 @@ def ladder(offers: list[Offer], best_first: bool = False,
         if len(steps) < 3:
             for o in good:
                 if not steps or (o.fairness >= steps[-1].fairness + STEP
-                                 and o.you <= steps[-1].you):
+                                 and o.you <= steps[-1].you and o.them >= steps[-1].them):
                     grow((*steps, o))
     grow(())
     return best
@@ -172,13 +177,14 @@ def find(planner: Planner, mine: set[int], others: dict[int, set[int]], free: li
          values: dict[int, float], keep: Iterable[int] = (), most: int = 5,
          per_team: int = 2, weights: dict[str, float] | None = None,
          offering: Iterable[int] = (), wanting: Iterable[int] = (),
-         least: float = MIN_GAIN) -> list[Idea]:
+         least: float = MIN_GAIN, both: bool = False) -> list[Idea]:
     """The best trade ideas, never giving up anyone in keep.
 
     With offering, every offer gives up all of those players (up to MOST_PICKED). With wanting, only
     the teams that have those players are tried, and every offer gets all the ones that team has.
     Either way the ideas are ranked by what you gain, one good offer is enough, and smaller returns
-    count too. least is the smallest gain to show, which can be a loss."""
+    count too. least is the smallest gain to show, which can be a loss. With both, every offer has
+    to make their team better too."""
     offering, wanting = frozenset(offering), frozenset(wanting)
     size, picked = len(offering), bool(offering or wanting)
     if wanting:
@@ -196,6 +202,7 @@ def find(planner: Planner, mine: set[int], others: dict[int, set[int]], free: li
         if not roster:
             continue
         want = wanting & roster
+        them = Side(quick, roster, free, weights) if both else None
         for gets in groups(roster, max(EACH_SIDE, size, len(want)), want):
             cost, target = price(gets), max(want or gets, key=lambda p: values.get(p, 0.0))
             if cost <= 0 or (values.get(target, 0.0) < MIN_TARGET and not picked):
@@ -207,14 +214,19 @@ def find(planner: Planner, mine: set[int], others: dict[int, set[int]], free: li
                         values.get(p, 0.0) for p in gives | gets) < MIN_TARGET and not picked:
                     continue   # the same as a smaller trade with leftovers attached
                 you = me.change(gives, gets, exact=False)
-                if you > least / 2 or least < 0:
+                if (you > least / 2 or least < 0) and (
+                        not them or them.change(gets, gives, exact=False) > MIN_GAIN / 2):
                     found[team, target].append((you, gives, gets, paid / cost))
     # A closer look at the best ones, over every day that's left.
-    me = Side(planner, mine, free, weights)
+    me, sides = Side(planner, mine, free, weights), {}
 
-    def closer(options: list[tuple], exact: bool) -> list[Offer]:
-        return [Offer(gives, gets, me.change(gives, gets, exact), fair)
-                for _, gives, gets, fair in options]
+    def closer(team: int, options: list[tuple], exact: bool) -> list[Offer]:
+        if team not in sides:
+            sides[team] = Side(planner, others[team], free, weights)
+        return [Offer(gives, gets, me.change(gives, gets, exact), fair,
+                      sides[team].change(gets, gives, exact)) for _, gives, gets, fair in options]
+
+    least_them = MIN_GAIN if both else float("-inf")
 
     drafts = []
     ranked = sorted(found, key=lambda k: -max(o[0] for o in found[k]))[:TARGETS_CHECKED]
@@ -227,14 +239,15 @@ def find(planner: Planner, mine: set[int], others: dict[int, set[int]], free: li
             if levels[level] < 3 and len(options) < OFFERS_CHECKED:
                 levels[level] += 1
                 options.append(o)
-        steps = ladder(closer(options, exact=False), picked, least)
+        steps = ladder(closer(key[0], options, exact=False), picked, least, least_them)
         opening = steps[0].you if picked and steps else float("-inf")
         rank = opening, len(steps), sum(o.you for o in steps)
         drafts.append((rank, key, options))
     # Everything that's shown is measured exactly.
     ideas = []
     for _, key, options in sorted(drafts, key=lambda d: d[0], reverse=True)[:IDEAS_CHECKED]:
-        if len(steps := ladder(closer(options, exact=True), picked, least)) > (0 if picked else 1):
+        if len(steps := ladder(closer(key[0], options, exact=True), picked, least,
+                                    least_them)) > (0 if picked else 1):
             ideas.append(Idea(*key, steps))
     ideas.sort(key=lambda i: -i.offers[0].you if picked else
                (-len(i.offers), -sum(o.you for o in i.offers)))
@@ -289,3 +302,22 @@ def checkup(planner: Planner, mine: int, rosters: dict[int, set[int]],
         totals[mine], 1 + sum(v > totals[mine] for v in totals.values()), len(totals),
         filled(rosters[mine]), sum(map(filled, everyone)) / len(everyone),
         good, sum(map(starter, everyone)) / len(everyone), adds)
+
+
+def starts(planner: Planner, roster: set[int], pid: int) -> float:
+    """The share of a player's games they'd be in a team's best lineup for."""
+    days = [d for d, points in planner.days.items() if points.get(pid, 0) > 0]
+    return sum(pid in planner.lineup(d, roster) for d in days) / len(days) if days else 0.0
+
+
+def needs(c: Checkup, positions: dict[int, str]) -> list[str]:
+    """What a team is short on, in a few words each."""
+    found = []
+    if c.starter - c.league_starter < -1:
+        found.append("better top players")
+    if c.filled - c.league_filled < -0.02:
+        found.append("more depth")
+    best, worst = max(c.positions, key=c.positions.get), min(c.positions, key=c.positions.get)
+    if c.positions[worst] > 0 and c.positions[best] / c.positions[worst] - 1 >= 0.05:
+        found.append(f"help at {positions[best + 1]}")
+    return found

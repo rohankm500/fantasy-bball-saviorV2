@@ -213,6 +213,15 @@ def test_trade_ideas(fake):
     assert not any("Check:" in b.label for b in at.button)       # nothing until it's asked for
     press(at, "Find trades").click().run()
     assert not at.exception
+    if any("For them" in t.value for t in at.table):
+        assert any("needs:**" in m.value and "start them" in m.value for m in at.markdown)
+    at.toggle(key="both_teams").set_value(True).run()
+    press(at, "Find trades").click().run()
+    assert not at.exception
+    for t in (t.value for t in at.table if "For them" in t.value):
+        assert not t["For them"].str.startswith("-").any()
+    at.toggle(key="both_teams").set_value(False).run()
+    press(at, "Find trades").click().run()
     checks = [b for b in at.button if b.label.startswith("Check:")]
     if checks:                                                   # loads the offer below
         checks[0].click().run()

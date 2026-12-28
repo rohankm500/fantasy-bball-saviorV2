@@ -3,8 +3,9 @@ import datetime as dt
 import pytest
 
 from fantasy.team import Planner
-from fantasy.trade_finder import (FORMULA, MIN_GAIN, MOST_FAIR, OPENING_FAIRNESS, STEP, Offer, Side,
-                                  checkup, find, groups, ladder, trade_values)
+from fantasy.trade_finder import (FORMULA, MIN_GAIN, MOST_FAIR, OPENING_FAIRNESS, STEP, Checkup,
+                                  Offer, Side, checkup, find, groups, ladder, needs, starts,
+                                  trade_values)
 
 LINEUP = {"lineup": 1.0, "points": 0.0}
 
@@ -96,6 +97,30 @@ def test_offers_get_everyone_you_want():
                    for o in i.offers)
     both = find(p, MINE, others, FREE, v, wanting={11}, offering={2}, least=lowest)
     assert all(2 in o.gives and 11 in o.gets for i in both for o in i.offers)
+
+
+def test_both_teams_get_better():
+    p = season(POINTS, FITS)
+    v = trade_values(p, MINE | THEIRS, FREE, POINTS)
+    ideas = find(p, MINE, {2: THEIRS}, FREE, v, both=True, weights=LINEUP)
+    assert ideas
+    me, them = Side(p, MINE, FREE, LINEUP), Side(p, THEIRS, FREE, LINEUP)
+    for o in (o for i in ideas for o in i.offers):
+        assert o.you >= MIN_GAIN and o.them >= MIN_GAIN
+        assert o.you == pytest.approx(me.change(o.gives, o.gets))
+        assert o.them == pytest.approx(them.change(o.gets, o.gives))
+    for i in find(p, MINE, {2: THEIRS}, FREE, v):       # each backup does more for them
+        assert [o.them for o in i.offers] == sorted(o.them for o in i.offers)
+
+
+def test_starts_and_needs():
+    p = season(POINTS, FITS)
+    assert starts(p, MINE, 1) == 1 and starts(p, MINE | {11}, 99) == 0
+    check = Checkup(100, 5, 10, .60, .70, 30, 35, {0: 10, 1: 10, 2: 10, 3: 10, 4: 12})
+    names = {1: "PG", 2: "SG", 3: "SF", 4: "PF", 5: "C"}
+    assert needs(check, names) == ["better top players", "more depth", "help at C"]
+    fine = Checkup(100, 5, 10, .70, .70, 35, 35, dict.fromkeys(range(5), 10))
+    assert needs(fine, names) == []
 
 
 def test_groups():

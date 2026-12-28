@@ -60,8 +60,12 @@ record shows how often each group really plays, so they can be corrected.
 Pick **Players you want to trade** to only see deals that include them, or **Players you want** to see the
 best deals that get them.
 
+Every offer also shows what it would do for the other team, what they need, and how often they'd start
+the players they get. Most of what you gain, they lose, so **Must help both teams** finds fewer and
+smaller trades.
+
 The first offer is the best for you that still looks reasonable. Each backup is fairer to the other
-team. The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its
+team and does at least as much for them. The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its
 [results](tests/trade_model/results.md).
 
 **My team** lists every player with their trade value, what the formula expects from them, and how much
