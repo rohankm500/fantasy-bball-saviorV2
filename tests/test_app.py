@@ -1,5 +1,6 @@
 """Runs the real page against the made-up season."""
 import datetime as dt
+import json
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
@@ -30,8 +31,23 @@ def connect(at, league, s2="", swid=""):
     return at
 
 
+def tables(at):
+    """Every table with players in it, the way someone reading the page sees it. Numbers stay
+    numbers, and photos are left out."""
+    found = []
+    for e in at.main.get("bidi_component"):
+        data = json.loads(e.proto.json)
+        if "columns" not in data:       # the hover card
+            continue
+        read = lambda c: ("".join(p if isinstance(p, str) else p[1] for p in c["parts"])  # noqa: E731
+                          if "parts" in c else c.get("value", c["text"]))
+        found.append(pd.DataFrame([[read(c) for c in row] for row in data["rows"]],
+                                  columns=[c["name"] for c in data["columns"]]))
+    return found
+
+
 def table(at):
-    return at.dataframe[0].value
+    return tables(at)[0]
 
 
 def test_demo_then_connect(fake):
@@ -96,7 +112,7 @@ def open_matchup(fake, league="111"):
 
 def test_rest_of_matchup(fake):
     at = open_matchup(fake)
-    f = next(d.value for d in at.dataframe if "Matchup total" in d.value)
+    f = next(d for d in tables(at) if "Matchup total" in d)
     assert f["Matchup total"].is_monotonic_decreasing and len(f) == 24
     assert set(f["Games left"]) == {1, 2}            # two teams play twice
     assert (f["Schedule"].str.count(",") + 1 == f["Games left"]).all()
@@ -105,7 +121,7 @@ def test_rest_of_matchup(fake):
     today = dt.datetime.now(espn.EASTERN).date()
     end = at.date_input(key=f"matchup_end_{today}")
     end.set_value(today + dt.timedelta(days=8)).run()
-    f = next(d.value for d in at.dataframe if "Matchup total" in d.value)
+    f = next(d for d in tables(at) if "Matchup total" in d)
     assert f["Schedule"].str.contains("/").all()     # dates, once it's over a week
     end.set_value(today).run()
     assert not at.exception and any("No NBA games are left" in w.value for w in at.warning)
@@ -158,6 +174,19 @@ def test_player_popup(fake):
     assert not streak([m.value for m in at.markdown])        # and it doesn't come back by itself
 
 
+def test_player_cards(fake):
+    at = open_app(league="111")
+    cards = next(d for e in at.main.get("bidi_component")
+                 if "players" in (d := json.loads(e.proto.json)))
+    shown = {p["name"]: dict(zip(cards["labels"], p["stats"])) for _, p in cards["players"]}
+    assert set(table(at)["Player"]) < set(shown)
+    season = espn.current_season(dt.datetime.now(espn.EASTERN).date())
+    assert list(shown["Player 205"]) == ["POS RANK", "Avg fpts", "Min", f"{season} fpts", "% rost"]
+    f = table(at).set_index("Player")
+    # Not exactly the same, because the card also counts games that finished today.
+    assert abs(float(shown["Player 205"]["Avg fpts"]) - f["Season avg"]["Player 205"]) < 1
+
+
 def test_matchup_popup(fake):
     at = open_matchup(fake)
     end = dt.datetime.now(espn.EASTERN).date() + dt.timedelta(days=2)
@@ -205,10 +234,10 @@ def test_my_team(fake):
     assert "Player 200" not in names and "Player 100" not in names   # undroppable, and on IR
     at.multiselect(key="keep_1").set_value([]).run()
     assert not at.exception
-    moves = next(d.value for d in at.dataframe if "Drop" in d.value)
+    moves = next(d for d in tables(at) if "Drop" in d)
     assert (moves["Points gained"] >= 1).all()
     assert not {"Player 100", "Player 200"} & set(moves["Drop"])
-    lineup = next(d.value for d in at.dataframe if "Slot" in d.value)
+    lineup = next(d for d in tables(at) if "Slot" in d)
     assert (lineup["Slot"] != "Bench").sum() <= 4
 
 
@@ -217,7 +246,7 @@ def test_trades(fake):
     at.multiselect(key="give_any").set_value([101])
     at.multiselect(key="get_any").set_value([300]).run()
     assert not at.exception
-    f = next(d.value for d in at.dataframe if "Side" in d.value)
+    f = next(d for d in tables(at) if "Side" in d)
     assert list(f["Player"]) == ["Player 101", "Player 300"]
     assert f["Per game"][1] > f["Per game"][0] > 0
     at = open_tab(open_app(league="111", team="1"), "Trades")
@@ -230,7 +259,7 @@ def test_trades(fake):
     assert any(t.startswith("**Squad 2:**") for t in text)
     assert any("Squad 2 would drop" in c.value for c in at.caption)
     assert any(t.startswith("**Trade value:** you give") for t in text)
-    f = next(d.value for d in at.dataframe if "Side" in d.value)
+    f = next(d for d in tables(at) if "Side" in d)
     assert list(f["Side"]) == ["You give", "You give", "You get"] and "Trade value" in f
     assert (f["Total so far"] > f["Season avg"]).all()
     for title in ("Total points so far", "Rest of season"):
@@ -247,7 +276,7 @@ def test_trade_ideas(fake):
     press(at, "Find trades").click().run()
     assert not at.exception
     said = [m.value for m in at.markdown]
-    offers = [t.value for t in at.table if "For them" in t.value]
+    offers = [t for t in tables(at) if "For them" in t]
     if offers:
         assert any("needs:**" in m and "start them" in m for m in said)
         assert any("Helps both teams" in m for m in said) and any("small wins" in m for m in said)
@@ -292,7 +321,7 @@ def test_players_you_want_to_trade(fake):
     at.multiselect(key="offering_1").set_value([102]).run()
     press(at, "Find trades").click().run()
     assert not at.exception
-    offers = [t.value for t in at.table if "You give (value)" in t.value]
+    offers = [t for t in tables(at) if "You give (value)" in t]
     assert all(t["You give (value)"].str.contains("Player 102").all() for t in offers)
     said = [m.value for m in at.markdown]
     assert any(("Best returns for Player 102" if offers else "No trade with Player 102") in m
@@ -309,7 +338,7 @@ def test_players_you_want(fake):
     box.set_value([300]).run()
     press(at, "Find trades").click().run()
     assert not at.exception
-    offers = [t.value for t in at.table if "You get (value)" in t.value]
+    offers = [t for t in tables(at) if "You get (value)" in t]
     assert all(t["You get (value)"].str.contains("Player 300").all() for t in offers)
     said = [m.value for m in at.markdown] + [w.value for w in at.warning]
     assert any("Player 300" in m and ("Best deals to get" in m or "No realistic deal" in m) if offers
@@ -343,7 +372,7 @@ def test_plan_your_pickups(fake):
     at.multiselect(key="plan_keep_1").set_value([])
     at.number_input(key=key).set_value(2).run()
     assert not at.exception
-    plan = next(d.value for d in at.dataframe if "Games you get" in d.value)
+    plan = next(d for d in tables(at) if "Games you get" in d)
     assert 1 <= len(plan) <= 2 and (plan["Points gained"].sum() > 0)
     assert not {"Player 100", "Player 200"} & set(plan["Drop"])     # on IR, and undroppable
     assert plan["Games you get"].str.len().min() > 0
@@ -362,7 +391,7 @@ def test_plan_your_pickups(fake):
 def test_your_players_and_holding(fake):
     open_matchup(fake)      # adds games still to come
     at = open_tab(open_app(league="111", team="1"), "My team")
-    players = next(d.value for d in at.dataframe if "Trade value" in d.value)
+    players = next(d for d in tables(at) if "Trade value" in d)
     assert {"Player 100", "Player 101", "Player 200"} <= set(players["Player"])     # IR too
     assert players["Outlook"].str.contains("Keep|Close call|Could upgrade").all()
     assert players["Trade value"].is_monotonic_decreasing
@@ -374,7 +403,7 @@ def test_your_players_and_holding(fake):
     assert not at.exception and at.query_params["hold"] in ("101-102", ["101-102"])
     never = next(m for m in at.multiselect if m.key.startswith("keep_1"))
     assert not {"Player 101", "Player 102"} & set(never.options)
-    players = next(d.value for d in at.dataframe if "Trade value" in d.value)
+    players = next(d for d in tables(at) if "Trade value" in d)
     assert players["Outlook"].str.contains("📌").sum() == 2
 
     open_tab(at, "Rest of matchup")
@@ -385,7 +414,7 @@ def test_your_players_and_holding(fake):
     assert not {"Player 101", "Player 102"} & set(wont.options)
     at.multiselect(key="give_1").set_value([101])
     at.multiselect(key="get_2").set_value([300]).run()
-    f = next(d.value for d in at.dataframe if "Side" in d.value)
+    f = next(d for d in tables(at) if "Side" in d)
     assert f["Trade value"][0] == values["Player 101"]      # the same number on both tabs
     open_tab(at, "My team")
     assert set(at.multiselect(key="holding_1").value) == {101, 102}

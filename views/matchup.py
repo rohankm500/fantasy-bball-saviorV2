@@ -65,7 +65,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     players = [schedule[pid] for pid in best.index]
     firsts = [g[0] for g in players]
     table = pd.DataFrame({
-        "Player": [p["name"] for p in firsts],
+        "Player": [[p["id"]] for p in firsts],
         "Matchup total": best["sum"].to_numpy(),
         "Games left": best["size"].to_numpy(),
         "Per game": (best["sum"] / best["size"]).to_numpy(),
@@ -80,7 +80,8 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     number = st.column_config.NumberColumn(format="%.1f")
     st.caption(f"Projected fantasy points from now through {end:%A, %B} {end.day}, not counting "
                "games that have already started. Click a player's name to see each game.")
-    row = player.table(table, f"matchup_{end}_{'-'.join(wanted or [])}", {
+    names = {p["id"]: p["name"] for p in firsts}
+    row = player.table(table, names, f"matchup_{end}_{'-'.join(wanted or [])}", {
         "Matchup total": number, "Per game": number, "Season avg": number,
         "Schedule": st.column_config.TextColumn(width="large")})
     if row is not None:
