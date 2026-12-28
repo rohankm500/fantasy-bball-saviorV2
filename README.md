@@ -179,4 +179,4 @@ ESPN's feeds are unofficial and could change without notice. If the app stops lo
 `fantasy/espn.py` is the file to fix.
 
 ## Next Steps
-I don't like how the trade feature is and I still think it is a little unreliable so my next move is to figure out ways to make this more reliable and allow me to finesse my league mates and build up my team brick by brick.
+I don't like how the trade feature is and I still think it is a little unreliable so my next move is to figure out ways to make this more reliable and allow me slowly trade up with my league mates and rebuild my team.
