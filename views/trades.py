@@ -12,7 +12,7 @@ from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
 from fantasy.injuries import OUT, chance
 from fantasy.projection import Tracker
 from fantasy.team import Planner
-from fantasy.trade_finder import (MIN_TARGET, MOST_OFFERED, Checkup, Idea, Side, checkup, find,
+from fantasy.trade_finder import (MIN_GAIN, MIN_TARGET, MOST_PICKED, Checkup, Idea, Side, checkup, find,
                                   trade_values)
 
 from .league import fits, held, remember, tracker_now, typical_games
@@ -123,15 +123,15 @@ def show_idea(idea: Idea, league: League, team_id: int, values: dict[int, float]
         return listed + (f" = {sum(values.get(p, 0) for p in ids):.0f}" if len(ids) > 1 else "")
 
     team, first = league.teams[idea.team].name, idea.offers[0]
-    with st.expander(f"{names[idea.target]} from {team}: up to {first.you:+.0f} points a week",
+    with st.expander(f"{names[idea.target]} from {team}: "
+                     f"{'up to ' if first.you > 0 else ''}{first.you:+.0f} points a week",
                      expanded=open_first):
         st.table(pd.DataFrame([{
             "Offer": LABELS[n], "You give (value)": side(o.gives), "You get (value)": side(o.gets),
             "For you": f"{o.you:+.0f} points a week", "Looks fair to them": f"{o.fairness:.0%}",
         } for n, o in enumerate(idea.offers)]).set_index("Offer"))
         if len(idea.offers) < len(LABELS):
-            st.caption(f"There's no {'backup' if len(idea.offers) == 1 else 'third'} offer here "
-                       "that would still help you.")
+            st.caption(f"There's no good {'backup' if len(idea.offers) == 1 else 'third'} offer here.")
         for n, (o, column) in enumerate(zip(idea.offers, st.columns(len(LABELS)))):
             column.button(f"Check: {LABELS[n].lower()}", width="stretch",
                           key=f"load_{idea.team}_{idea.target}_{n}", on_click=load_offer,
@@ -141,18 +141,26 @@ def show_idea(idea: Idea, league: League, team_id: int, values: dict[int, float]
 def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
                rosters: dict[int, set[int]], free: list[int], values: dict[int, float],
                names: dict[int, str], key: tuple) -> None:
-    left, middle, right = st.columns([2, 3, 3])
+    left, wanted = st.columns([1, 2])
+    middle, right = st.columns(2)
     others = [t for t in rosters if t != team_id]
     only = left.selectbox("Look at", [None, *others], key="ideas_team",
                           format_func=lambda t: league.teams[t].name if t else "Every team")
     mine = rosters[team_id]
     holding = held() & mine
+    owner = {p: t for t in ([only] if only else others) for p in rosters[t]}
+    wanting = wanted.multiselect(
+        "Players you want", sorted(owner, key=lambda p: -values[p]), key=f"wanting_{team_id}_{only}",
+        format_func=lambda p: f"{names[p]} ({league.teams[owner[p]].name})" if p in owner
+        else names.get(p, ""), max_selections=MOST_PICKED, placeholder="Anyone",
+        help=f"Pick up to {MOST_PICKED}. Players on the same team come in one deal. If they're on "
+             "different teams, you'll get separate deals for each team.")
     choices = sorted(mine - holding, key=lambda p: -values[p])
     suffix = "_".join(map(str, [team_id, *sorted(holding)]))
     offering = middle.multiselect(
         "Players you want to trade", choices, format_func=names.get, key=f"offering_{suffix}",
-        max_selections=MOST_OFFERED, placeholder="Anyone",
-        help=f"Pick up to {MOST_OFFERED}. Every offer will include all of them, sometimes with "
+        max_selections=MOST_PICKED, placeholder="Anyone",
+        help=f"Pick up to {MOST_PICKED}. Every offer will include all of them, sometimes with "
              "another player added, and the best return comes first.")
     keep = right.multiselect("Players you won't trade", choices, format_func=names.get,
                              key=f"untouchable_{suffix}", placeholder="Nobody")
@@ -164,19 +172,30 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
         right.caption("Also keeping " + ", ".join(names[p] for p in holding)
                       + ", because you're holding them on the My team tab.")
     keep = holding | set(keep)
-    asked = (key, team_id, only, frozenset(keep), frozenset(offering))
+    asked = (key, team_id, only, frozenset(keep), frozenset(offering), frozenset(wanting))
     if st.button("Find trades", type="primary"):
         st.session_state["ideas_for"] = asked
     if st.session_state.get("ideas_for") != asked:
-        st.caption("Tries thousands of trades with up to two players on each side. It takes a few "
-                   "seconds.")
+        st.caption("Tries thousands of trades with up to three players on each side. It takes a "
+                   "few seconds.")
         return
+
+    def search(least: float) -> list[Idea]:
+        return find(planner, mine, {t: rosters[t] for t in ([only] if only else others)}, free,
+                    values, keep, per_team=5 if only or wanting else 2, offering=offering,
+                    wanting=wanting, least=least)
     with st.spinner("Trying trades…"):
-        ideas = remember("ideas", asked, lambda: find(
-            planner, mine, {t: rosters[t] for t in ([only] if only else others)}, free, values,
-            keep, per_team=5 if only else 2, offering=offering))
+        ideas = remember("ideas", asked, lambda: search(MIN_GAIN))
+        costly = bool(wanting and not ideas)
+        if costly:      # show the price anyway
+            ideas = remember("costly_ideas", asked, lambda: search(float("-inf")))
+    who = " + ".join(names[p] for p in wanting)
     if not ideas:
-        if offering:
+        if wanting:
+            st.write(f"I couldn't find a deal for {who} that would look fair to them. You may not "
+                     "have enough trade value to offer, or everyone you'd need to offer is on your "
+                     "won't trade or holding lists.")
+        elif offering:
             st.write(f"No trade with {' and '.join(names[p] for p in offering)} helps you and "
                      "still looks fair to them, so you're better off keeping "
                      f"{'them' if len(offering) > 1 else 'that player'}. You could also try "
@@ -185,9 +204,19 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
             st.write("No trade here helps you and still looks fair to them. Try another team, or "
                      "allow more of your players.")
         return
-    if offering:
+    if costly:
+        st.warning(f"No fair deal for {who} helps you. These are the ones that cost you the least.")
+    elif wanting:
+        st.markdown(f"**Best deals to get {who}**, from the most you'd gain down:")
+        teams = {owner[p] for p in wanting}
+        missing = teams - {i.team for i in ideas}
+        if missing:
+            st.caption("No deal that helps you with "
+                       + " or ".join(league.teams[t].name for t in missing) + ".")
+    elif offering:
         st.markdown(f"**Best returns for {' + '.join(names[p] for p in offering)}**, from the most "
                     "you'd gain down:")
+    if offering:
         small = [names[p] for p in offering if values[p] < MIN_TARGET]
         if small:
             st.caption(f"{' and '.join(small)} won't bring back much alone, because other teams "
@@ -200,8 +229,8 @@ def show_ideas(nba: NbaData, league: League, team_id: int, planner: Planner,
                "**Looks fair to them** is the value they get for the value they give up. Over 100% "
                "means they get more.")
     st.caption("Values are out of 100, the most valuable player in your league. 0 is no better than "
-               "a free agent. Each backup offer is fairer to the other team, and you still"
-               " come out ahead. Don't go past the last one.")
+               "a free agent. Each backup offer is fairer to the other team. "
+               "Don't go past the last one.")
     st.caption("Values use season averages, because that's what most people go by. Your gain uses "
                "the trade formula, which looks deeper. In tests on past seasons, trades picked "
                "this way really gained about as much as promised on average, but only about 2 in 3 "

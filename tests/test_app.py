@@ -238,6 +238,21 @@ def test_players_you_want_to_trade(fake):
     assert not at.exception and any("both lists" in w.value for w in at.warning)
 
 
+def test_players_you_want(fake):
+    open_matchup(fake)
+    at = open_tab(open_app(league="111", team="1"), "Trades")
+    box = at.multiselect(key="wanting_1_None")
+    assert "Player 300 (Squad 2)" in box.options and not any("Player 101" in o for o in box.options)
+    box.set_value([300]).run()
+    press(at, "Find trades").click().run()
+    assert not at.exception
+    offers = [t.value for t in at.table if "You get (value)" in t.value]
+    assert all(t["You get (value)"].str.contains("Player 300").all() for t in offers)
+    said = [m.value for m in at.markdown] + [w.value for w in at.warning]
+    assert any("Player 300" in m and ("Best deals to get" in m or "No fair deal" in m) if offers
+               else "couldn't find a deal for Player 300" in m for m in said)
+
+
 def test_day_to_day_lowers_the_projection(fake):
     before = table(open_app(league="111")).set_index("Player")["Projected"]["Player 205"]
     fake.injure(205, "DAY_TO_DAY", "Listed as questionable.")

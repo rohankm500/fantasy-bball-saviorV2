@@ -57,7 +57,8 @@ record shows how often each group really plays, so they can be corrected.
   of 100, the most valuable player in your league. It uses season averages, because that's what most
   people go by.
 
-Pick **Players you want to trade** to only see deals that include them, with the best return first.
+Pick **Players you want to trade** to only see deals that include them, or **Players you want** to see the
+best deals that get them.
 
 The first offer is the best for you that still looks reasonable. Each backup is fairer to the other
 team. The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its

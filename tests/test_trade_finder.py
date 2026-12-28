@@ -71,6 +71,33 @@ def test_offers_include_everyone_you_want_to_trade():
                for o in i.offers)
 
 
+def test_offers_get_everyone_you_want():
+    p = season(POINTS, FITS)
+    others = {2: {11, 12}, 3: {13}}
+    v = trade_values(p, MINE | THEIRS, FREE, POINTS)
+    me, worth = Side(p, MINE, FREE), lambda ids: sum(v[q] for q in ids)
+    lowest = float("-inf")
+    for want, teams in (({11}, {2}), ({11, 12}, {2}), ({13}, {3}), ({12, 13}, {2, 3})):
+        ideas = find(p, MINE, others, FREE, v, wanting=want, least=lowest)
+        assert {i.team for i in ideas} <= teams                    # nobody else has them
+        for i in ideas:
+            assert i.target in want
+            assert all(want & others[i.team] <= o.gets for o in i.offers)
+        for team in teams:
+            need = frozenset(want & others[team])
+            fair = [(g, t) for g in groups(MINE, 3) for t in groups(others[team], 2, need)
+                    if worth(t) > 0 and OPENING_FAIRNESS <= worth(g) / worth(t) <= MOST_FAIR]
+            best = max((me.change(*trade) for trade in fair), default=None)
+            found = [i.offers[0].you for i in ideas if i.team == team]
+            assert (max(found) if found else None) == (
+                None if best is None else pytest.approx(best))
+        # Without asking for the price, a deal has to help.
+        assert all(o.you >= MIN_GAIN for i in find(p, MINE, others, FREE, v, wanting=want)
+                   for o in i.offers)
+    both = find(p, MINE, others, FREE, v, wanting={11}, offering={2}, least=lowest)
+    assert all(2 in o.gives and 11 in o.gets for i in both for o in i.offers)
+
+
 def test_groups():
     assert set(groups({1, 2, 3})) == {frozenset(g) for g in ({1}, {2}, {3}, {1, 2}, {1, 3}, {2, 3})}
     assert set(groups({1, 2, 3}, 2, frozenset({1}))) == {
