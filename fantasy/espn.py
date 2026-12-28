@@ -85,6 +85,12 @@ class Team:
 
 
 @dataclass(frozen=True)
+class Matchup:
+    teams: tuple[int, ...]       # one team means a week off
+    scores: tuple[float, ...]    # so far
+
+
+@dataclass(frozen=True)
 class League:
     name: str
     scoring: dict[str, float]
@@ -95,6 +101,9 @@ class League:
     adds_a_day: float | None = None  # how many adds a matchup allows for each of its days
     adds_a_matchup: int | None = None   # or for all of it. None means no limit
     adds_used: dict[int, int] = field(default_factory=dict)   # team -> adds this matchup
+    matchups: tuple[Matchup, ...] = ()   # the ones being played now
+    matchup_began: int | None = None     # the ESPN day they started
+    matchup_weeks: int = 1
 
     def adds_allowed(self, days: int) -> int | None:
         if self.adds_a_day is not None:
@@ -252,6 +261,20 @@ def fetch_nba(season: int, now: float | None = None) -> NbaData:
                    pd.DataFrame.from_dict(last, orient="index").fillna(0), now)
 
 
+def _matchups(schedule: list[dict], current) -> tuple[tuple[Matchup, ...], int | None]:
+    """The current matchups and the ESPN day they began."""
+    found, days = [], []
+    for m in schedule:
+        sides = [m[s] for s in ("home", "away") if s in m]
+        if m.get("matchupPeriodId") != current or not sides:
+            continue
+        # The live score is only there during a matchup, and counts games being played now.
+        found.append(Matchup(tuple(s["teamId"] for s in sides), tuple(
+            float(max(s.get("totalPoints") or 0, s.get("totalPointsLive") or 0)) for s in sides)))
+        days += [int(d) for s in sides for d in s.get("pointsByScoringPeriod") or {}]
+    return tuple(found), min(days, default=None)
+
+
 def fetch_league(season: int, login: Login) -> League:
     path = f"/segments/0/leagues/{login.league_id}"
     about = _get(season, path, "mSettings", login)
@@ -272,14 +295,21 @@ def fetch_league(season: int, login: Login) -> League:
     moves = settings.get("acquisitionSettings", {})
     limit, daily = moves.get("matchupAcquisitionLimit"), moves.get("matchupLimitPerScoringPeriod")
     limit = limit if limit is not None and limit >= 0 else None
-    matchup = str(about.get("status", {}).get("currentMatchupPeriod"))
+    current = about.get("status", {}).get("currentMatchupPeriod")
+    matchup = str(current)
+    try:
+        schedule = _get(season, path, "mMatchupScore", login).get("schedule", [])
+    except EspnError:
+        schedule = []     # only the win chances need it, so everything else still works
+    matchups, began = _matchups(schedule, current)
+    weeks = settings.get("scheduleSettings", {}).get("matchupPeriods", {}).get(matchup, [1])
     used = {t["id"]: t.get("transactionCounter", {}).get("matchupAcquisitionTotals", {})
             .get(matchup, 0) for t in rosters}
     slots = settings.get("rosterSettings", {}).get("lineupSlotCounts", {})
     return League(settings.get("name") or "Your league", scoring, status, teams,
                   {int(s): n for s, n in slots.items()},
                   about.get("status", {}).get("finalScoringPeriod"), limit if daily else None,
-                  int(limit) if limit is not None and not daily else None, used)
+                  int(limit) if limit is not None and not daily else None, used, matchups, began, len(weeks))
 
 
 def _points(stats: pd.DataFrame, scoring: dict[str, float]):

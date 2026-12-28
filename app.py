@@ -5,7 +5,7 @@ import streamlit as st
 
 from fantasy import espn
 from fantasy.projection import Settings
-from views import league, matchup, my_team, pickup_plan, pickups, trades
+from views import league, matchup, my_team, pickup_plan, pickups, trades, win_odds
 
 st.set_page_config(page_title="Fantasy NBA helper", page_icon="🏀", layout="wide")
 st.title("Fantasy NBA helper", anchor=False)
@@ -34,6 +34,7 @@ with pickups_tab:
     pickups.render(nba, logs, last_season, mine, team_id, version, settings)
 with matchup_tab:
     if matchup_tab.open:   # only worked out when someone is looking
+        win_odds.render(nba, logs, last_season, mine, team_id, version, settings)
         matchup.render(nba, logs, last_season, mine, version, settings)
         pickup_plan.render(nba, logs, last_season, mine, team_id, version, settings)
 with team_tab:
