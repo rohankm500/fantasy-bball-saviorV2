@@ -1,7 +1,44 @@
 # Fantasy NBA helper
 
-Helps you win an ESPN points league. Anyone can use it: type in a league ID, then pick your team.
+[![Tests](https://github.com/rohankm500/fantasy-bball-saviorV2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/rohankm500/fantasy-bball-saviorV2/actions/workflows/tests.yml)
 
+A web app that helps you win an ESPN fantasy basketball league. It tells you who to pick up, which
+trades to offer and how likely you are to win the week, using a projection formula learned from
+90,000+ player games over five NBA seasons.
+
+**Built with** Python, pandas, NumPy, scikit-learn, Streamlit and GitHub Actions.
+
+![Free agents ranked by projected points, with the reasons for each projection](docs/pickups.png)
+
+## Results
+**The five best pickups it names each day score 8–16% more than the five with the best season averages.**
+Each season below was predicted using only earlier seasons.
+
+| Season | Top 5 by season average | Top 5 by this app | Gain | Average miss, all players |
+|---|---|---|---|---|
+| 2023-24 | 24.9 | 29.0 | +16% | 10.74 → 10.35 |
+| 2024-25 | 24.5 | 27.5 | +12% | 10.68 → 10.30 |
+| 2025-26 | 24.7 | 27.9 | +13% | 10.60 → 10.19 |
+| 2026-27 so far | 24.2 | 26.2 | +8% | 10.35 → 10.16 |
+
+Numbers are fantasy points a game. 2026-27 is the strictest test, because the other three seasons also
+helped choose what goes in the formula. [Full results](tests/formula_model/results.md)
+
+**What it can't do:** single games are mostly luck, so the average miss is only 2–4% better than using
+season averages. Suggested trades gained points on average in past
+seasons, but [within the margin of error](tests/trade_model/results.md). These tests also assume perfect injury news.
+
+## How it was built
+- **No peeking:** past seasons are replayed day by day, so each game is predicted only from what was
+  known before it.
+- **A formula you can read:** decision trees cut the average miss by less than 1% more, so the app
+  uses a simple weighted sum and can explain every projection.
+- **Checked in public:** GitHub Actions saves real predictions before the games and scores them against
+  what happened. See the [scoreboard](track_record/scoreboard.md).
+- **Tested:** 100+ automated tests run on every pull request.
+- **Private:** league cookies stay in memory for your visit and are never saved.
+
+## What it does
 - **Daily pickups:** free agents ranked by projected fantasy points for one day, and how many points
   each would add to your lineup. If your lineup is already full of better players, that's 0.
 - **Win chances** (in Rest of matchup): your odds this week and everyone else's, from playing out the
@@ -18,12 +55,21 @@ Helps you win an ESPN points league. Anyone can use it: type in a league ID, the
 and how many leagues they're rostered in. It works in tables, dropdowns and sentences. On a phone, tap
 the name. The rank, average and total use your league's scoring.
 
-## Put it online for free (Streamlit Community Cloud)
-1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
-2. Create an app from this repository. Pick the branch the code is on, and `app.py` as the main file.
-3. Deploy, then check in the app's sharing settings that it's public. Share the link.
+![Win chances for every matchup in the league](docs/win-chances.png)
 
-There are no secrets or settings to fill in.
+![Suggested trades, with what each side gains and whether they might accept](docs/trades.png)
+
+*Screenshots use real NBA stats and a made-up league.*
+
+## Run it on your computer
+```
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/streamlit run app.py
+```
+
+Tests: `.venv/bin/pip install pytest`, then `.venv/bin/python -m pytest`. GitHub also runs them on every
+pull request.
 
 ## Connect a league
 Open the app and enter the number after `leagueId=` in your league's web address.
@@ -33,7 +79,22 @@ where to find them. They work like a password, so only enter them on an app you 
 them in memory for your visit, sends them only to ESPN, and never saves them. To skip cookies, a league
 manager can make the league viewable to the public in ESPN's league settings.
 
-## The formula
+## Put it online for free (Streamlit Community Cloud)
+1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
+2. Create an app from this repository. Pick the branch the code is on, and `app.py` as the main file.
+3. Deploy, then check in the app's sharing settings that it's public. Share the link.
+
+There are no secrets or settings to fill in.
+
+## Find your way around the code
+| Folder | What's in it |
+|---|---|
+| `app.py`, `views/` | The Streamlit app, one file per section |
+| `fantasy/` | ESPN data, projections, trades and win odds, with no interface code |
+| `tests/` | Automated tests, plus the models that learn the formulas |
+| `track_record/` | Daily predictions, results and past experiments |
+
+## How the formula works
 The app uses a formula that machine learning wrote from five past seasons. It multiplies each of these
 by a learned weight and adds them up:
 
@@ -109,20 +170,9 @@ the learned formula.
 - **Defense:** 60% fantasy points allowed to the position, 40% points allowed per 100 possessions, both
   against league average. Position numbers are eased toward average early in the season.
 
-
 ## Track record
 The [`track_record`](track_record) folder has every real guess, saved before the games and checked
 the next day, plus every test of the formula on past seasons. GitHub updates it twice a day.
-
-## Run it on your computer
-```
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/streamlit run app.py
-```
-
-Tests: `.venv/bin/pip install pytest`, then `.venv/bin/python -m pytest`. GitHub also runs them on every
-pull request.
 
 ## Good to know
 ESPN's feeds are unofficial and could change without notice. If the app stops loading data,
