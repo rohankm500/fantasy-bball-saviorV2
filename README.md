@@ -59,7 +59,7 @@ the name. The rank, average and total use your league's scoring.
 
 ![Suggested trades, with what each side gains and whether they might accept](docs/trades.png)
 
-*Screenshots use real NBA stats and a made-up league.*
+*Screenshots are from my own league, on December 28, 2026.*
 
 ## Run it on your computer
 ```
