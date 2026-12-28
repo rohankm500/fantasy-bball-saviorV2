@@ -57,9 +57,10 @@ WIDEST = (0.75, 1.80)             # fairness, before any cuts, of the trades loo
 KINDS = ("average", "total", "recent", "needs")
 PICKY = {"easygoing": 0.0, "normal": 0.10, "picky": 0.25}   # how far ahead they want to come out
 UNSURE = 0.20                     # how much two people looking at the same trade disagree
-CUTS = tuple(product((0.0, .25, .5), (0.0, .25, .5), (0.0, .25, .5)))    # streak, missed, hurt team
+CUTS = tuple(product((0.0, .25, .5), (0.0, .25, .5), (0.0, .15, .25, .5)))   # streak, missed, hurt team
+LONGER = 0.10       # more off when that team has been hurt for a while
 LIMITS = tuple(product((.85, .95, 1.05, 1.15), (0.0, 5.0, 10.0, 20.0, 1e9)))   # fairness, they lose
-START = (.95, 5.0, .25, .25, .25)     # the rules the app started with
+START = (.95, 5.0, .25, .25, .15)     # the rules the app started with
 
 
 @dataclass
@@ -78,6 +79,7 @@ class League:
     above: dict[float, np.ndarray]   # each player's value for each streak setting, before cuts
     share: np.ndarray       # of the season they've played
     hurt_there: np.ndarray  # hurt, on another team with a lot of players out
+    hurt_longer: np.ndarray   # and that team has been hurt for a while
 
 
 def setup(season: int, current: int, day: int, league: int) -> dict:
@@ -218,18 +220,23 @@ def look(job: tuple[int, int, int, int]) -> list[League]:
         ratios = np.array([r[6] for r in rows])
         yes = np.stack([norm.cdf((ratios - p) / UNSURE).mean(axis=1) for p in PICKY.values()], 1)
         there = {t for t in range(len(rosters)) if t != me and out[t] >= trade_finder.MANY_OUT}
+        longer = {t for t in there if sum(
+            tracker.days_out(p, x["start"]) >= trade_finder.A_WHILE
+            for p in rosters[t] if p in x["back"]) >= trade_finder.MANY_OUT}
+        hurt_on = lambda teams: np.array([  # noqa: E731
+            p in x["back"] and any(p in rosters[t] for t in teams) for p in everyone] + [False])
         team = np.array([r[5] for r in rows])
         found.append(League(
             season, (*job, me), pad(0), pad(1), *(np.array([r[n] for r in rows]) for n in (2, 3, 4)),
             team, np.isin(team, list(there)), yes, above, share,
-            np.array([p in x["back"] and any(p in rosters[t] for t in there) for p in everyone]
-                     + [False])))
+            hurt_on(there), hurt_on(longer)))
     return found
 
 
 def fairness(x: League, cuts: tuple) -> np.ndarray:
     streak, missed, hurt_team = cuts
-    value = x.above[streak] * (1 - missed * (1 - x.share)) * (1 - hurt_team * x.hurt_there)
+    off = hurt_team * x.hurt_there + LONGER * x.hurt_longer * (hurt_team > 0)
+    value = x.above[streak] * (1 - missed * (1 - x.share)) * (1 - off)
     return value[x.gives].sum(1) / np.maximum(value[x.gets].sum(1), 1e-9)
 
 
@@ -355,7 +362,8 @@ def main() -> None:
     def describe(r: tuple) -> str:
         lose = "any loss for them" if r[1] > 1e6 else f"they lose {r[1]:.0f} at most"
         return (f"at least {r[0]:.0%} fair, {lose}, streaks count {r[2]:.0%}, up to {r[3]:.0%} off "
-                f"for missed games, {r[4]:.0%} off hurt players on hurting teams")
+                f"for missed games, {r[4]:.0%} off hurt players on hurting teams"
+                + (f" ({r[4] + LONGER:.0%} if it's been a while)" if r[4] else ""))
     a, y, f = (np.concatenate(v) for v in zip(*(
         (features(x, fairness(x, use[2:])), x.yes.mean(1), x.you) for x in final)))
     guess = 1 / (1 + np.exp(-np.clip(a @ w, -30, 30)))
@@ -397,6 +405,7 @@ def main() -> None:
     if save:
         rule = dict(zip(("fairness", "they_lose", "streak", "missed", "hurt_team"), use))
         rule["they_lose"] = min(rule["they_lose"], 1000.0)
+        rule["hurt_longer"] = round(rule["hurt_team"] + LONGER * (rule["hurt_team"] > 0), 2)
         rule["yes"] = {k: round(float(v), 4) for k, v in zip(("base", "fairness", "them", "soon"), w)}
         assert set(rule) == set(asdict(trade_finder.RULES))
         RULES_FILE.write_text(json.dumps({"made_on": str(today), "learned": wins, "rules": rule},

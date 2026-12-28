@@ -12,8 +12,8 @@ from fantasy.espn import EASTERN, POSITIONS, TEAMS, League, NbaData
 from fantasy.injuries import OUT, chance
 from fantasy.projection import LAST_SEASON_GAMES, LATELY, MIN_GAMES, Tracker
 from fantasy.team import Planner
-from fantasy.trade_finder import (MANY_OUT, MIN_TARGET, MOST_PICKED, RULES, STARS, Checkup,
-                                  Found, Idea, Side, checkup, find, needs, price_cut,
+from fantasy.trade_finder import (A_WHILE, MANY_OUT, MIN_TARGET, MOST_PICKED, RULES, STARS, Checkup,
+                                  Found, Idea, Side, checkup, find, hurt_discount, needs, price_cut,
                                   starts, trade_values)
 
 from .league import been_hurt, fits, held, remember, tracker_now, typical_games
@@ -209,14 +209,17 @@ def missed_a_lot(ids, tracker: Tracker, names: dict[int, str]) -> list[str]:
 def heads_up(idea: Idea, team: str, now: RestOfSeason, tracker: Tracker, names: dict[int, str],
              labels: dict[int, Label]) -> list[str]:
     """Labels, injuries and anything else to know before sending an offer."""
-    first, lines = idea.offers[0], []
+    first, lines, today = idea.offers[0], [], dt.datetime.now(EASTERN).date()
     everyone = sorted({p for o in idea.offers for p in o.gives | o.gets},
                       key=lambda p: -now.values.get(p, 0))
     lines += [f"- **{labels[p].name}, {names[p]}:** {labels[p].why}."
               for p in everyone if p in labels]
     out = now.out[idea.team]
     if len(out) >= MANY_OUT:
-        lines.append(f"- **{team} has {len(out)} players out.** Over the next two weeks, the first "
+        lately = [tracker.days_out(p, today) for p in out]
+        lines.append(f"- **{team} has {len(out)} players out"
+                     + (", and it's been that way for a while" if hurt_discount(lately)
+                        > RULES.hurt_team else "") + ".** Over the next two weeks, the first "
                      f"offer changes their team by {first.soon:+.0f} a matchup.")
     if first.gets & out and first.you_soon < 0:
         lines.append(f"- **You'd wait for this one.** Until they're healthy you'd be short, about "
@@ -382,7 +385,9 @@ def explain_value() -> None:
             "- Players hurt most of the season are judged partly by last season.\n"
             "- A streak that probably won't last moves it a little.\n"
             f"- Hurt players on another team with {MANY_OUT} or more players out lose "
-            f"{RULES.hurt_team:.0%}, because that team needs healthy players now.")
+            f"{RULES.hurt_team:.0%}, because that team needs healthy players now. It's "
+            f"{RULES.hurt_longer:.0%} if {MANY_OUT} or more of them have been out at least {A_WHILE} "
+            "days.")
 
 
 def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League | None,
@@ -546,9 +551,10 @@ def rest_of_season(nba: NbaData, league: League, tracker: Tracker, today: dt.dat
     everyone = frozenset().union(*rosters.values())
     injured = set(nba.players.loc[nba.players["injury"].isin(OUT), "id"])
     out = {t: r & injured for t, r in rosters.items()}
-    hurting = {p for t, ids in out.items() if t != team_id and len(ids) >= MANY_OUT for p in ids}
-    left = {p: price_cut(tracker.share_played(p)) * (1 - RULES.hurt_team * (p in hurting))
-            for p in everyone}
+    discount = {t: hurt_discount(tracker.days_out(p, today) for p in ids)
+                for t, ids in out.items() if t != team_id}
+    cheaper = {p: cut for t, cut in discount.items() for p in out[t]}
+    left = {p: price_cut(tracker.share_played(p)) * (1 - cheaper.get(p, 0.0)) for p in everyone}
     key = (*version, today, team_id, len(games), everyone, tuple(free),
            tuple((t, frozenset(r)) for t, r in rosters.items()))
     planner, values = remember("season_planner", key, lambda: season(

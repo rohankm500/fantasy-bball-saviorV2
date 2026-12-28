@@ -215,6 +215,12 @@ def streaky(last, minutes=30.0, games=21):
     return t
 
 
+def test_days_out():
+    t = track(small_season(), 7)
+    last = t.games[10][-1]["date"]
+    assert t.days_out(10, last + dt.timedelta(15)) == 15 and t.days_out(12345, last) > 100
+
+
 def test_streaks_that_probably_wont_last():
     for last, sign in ((45.0, 1), (15.0, -1)):
         t = streaky(last)

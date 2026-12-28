@@ -34,6 +34,7 @@ class Rules:
     streak: float         # how much of a streak shows up in a player's value
     missed: float         # the most value a player can lose for games they've already missed
     hurt_team: float      # value taken off hurt players on a team with a lot of players out
+    hurt_longer: float    # the same, if that team has been hurt for a while
     yes: dict[str, float]   # the weights behind Offer.yes
 
 
@@ -53,6 +54,7 @@ TARGETS_CHECKED = 24
 IDEAS_CHECKED = 10
 OFFERS_CHECKED = 12      # per target
 MANY_OUT = 3             # players out. The average team has about 2
+A_WHILE = 14             # days out. A team is hurting for a while once MANY_OUT players reach this
 SOON = 14                # days that matter most to a team like that
 STARS = 50               # a "star" is one of this many best players
 LIKELY, MAYBE = 0.50, 0.30   # chances of a yes
@@ -61,6 +63,15 @@ LIKELY, MAYBE = 0.50, 0.30   # chances of a yes
 def price_cut(share_played: float, missed: float = RULES.missed) -> float:
     """What's left of a player's value after the games they've already missed."""
     return 1 - missed * (1 - share_played)
+
+
+def hurt_discount(days_out: Iterable[int], rules: Rules = RULES) -> float:
+    """What comes off a team's hurt players, from how long each of them has been out. More injuries
+    mean the team needs healthy players now, and even more so when it's been going on a while."""
+    days_out = list(days_out)
+    if len(days_out) < MANY_OUT:
+        return 0.0
+    return rules.hurt_longer if sum(d >= A_WHILE for d in days_out) >= MANY_OUT else rules.hurt_team
 
 
 def trade_values(planner: Planner, rostered: Iterable[int], free: Iterable[int],

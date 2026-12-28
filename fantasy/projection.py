@@ -254,6 +254,11 @@ class Tracker:
         games = len(self.games.get(pid, []))
         return games / max(games, self.team_games[self.team[pid]]) if games else 0.0
 
+    def days_out(self, pid: int, today: dt.date) -> int:
+        """Days since they last played. A big number if they haven't played this season."""
+        games = self.games.get(pid, [])
+        return (today - games[-1]["date"]).days if games else 999
+
     def streak(self, pid: int) -> float:
         """How far above or below their average they've been lately, as a share of it. 0 unless
         it's a real streak in about the same minutes, which is the kind that usually fades."""

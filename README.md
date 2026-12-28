@@ -67,7 +67,8 @@ The best mix of points for you and a chance of a yes comes first. Each offer is 
   they play, times the games they should play, out of 100, the most valuable player in your league.
   Players lose some for games they've already missed. Players hurt most of the season are judged partly
   by last season, less 9%, because that's
-  [what players coming back like that gave](tests/trade_model/comebacks.py).
+  [what players coming back like that gave](tests/trade_model/comebacks.py). Hurt players on a team with 3
+  or more players out are 15% cheaper, or 25% if 3 or more of them have been out at least two weeks.
 - **Will they accept?** Likely yes, maybe or long shot. It's a guess learned from
   [made-up managers](tests/trade_model/accept_results.md), so it doesn't know your friends.
 

@@ -4,13 +4,15 @@ import pytest
 
 from fantasy.team import Planner
 from fantasy.trade_finder import (FORMULA, MIN_GAIN, MOST_FAIR, STEP, Checkup, Offer, Rules, Side,
-                                  chance_of_yes, checkup, find, groups, ladder, needs, price_cut,
-                                  starts, trade_values)
+                                  chance_of_yes, checkup, find, groups, hurt_discount, ladder,
+                                  needs, price_cut, starts, trade_values)
 
 LINEUP = {"lineup": 1.0, "points": 0.0}
 YES = {"base": 0.0, "fairness": 3.0, "them": 0.0, "soon": 0.01}
-RULES = Rules(fairness=.95, they_lose=5.0, streak=.25, missed=.25, hurt_team=.25, yes=YES)
-ANYTHING = Rules(fairness=.85, they_lose=1e9, streak=0, missed=0, hurt_team=0, yes=YES)
+RULES = Rules(fairness=.95, they_lose=5.0, streak=.25, missed=.25, hurt_team=.15,
+              hurt_longer=.25, yes=YES)
+ANYTHING = Rules(fairness=.85, they_lose=1e9, streak=0, missed=0, hurt_team=0,
+                 hurt_longer=0, yes=YES)
 
 G, C = (0, 11), (4, 11)     # a guard and a center, who both fit the one UTIL spot
 SLOTS = {0: 1, 4: 1, 11: 1}
@@ -149,6 +151,12 @@ def test_a_team_with_many_out_will_sell_a_hurt_star():
         assert o.soon >= MIN_GAIN > o.them and o.you >= MIN_GAIN and o.you_soon < 0
     # The same team without the injury trouble has no reason to give up that much.
     assert not deal(find(p, MINE, {2: THEIRS}, FREE, v, rules=RULES))
+
+
+def test_hurt_players_are_cheaper_on_a_hurting_team():
+    assert hurt_discount([60, 60], RULES) == 0                    # two out is normal
+    assert hurt_discount([3, 20, 60], RULES) == .15               # one of them just got hurt
+    assert hurt_discount([14, 20, 60, 2], RULES) == .25           # three have been out a while
 
 
 def test_the_duren_trade():

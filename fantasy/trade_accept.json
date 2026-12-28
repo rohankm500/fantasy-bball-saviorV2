@@ -6,12 +6,13 @@
     "they_lose": 5.0,
     "streak": 0.25,
     "missed": 0.25,
-    "hurt_team": 0.25,
+    "hurt_team": 0.15,
+    "hurt_longer": 0.25,
     "yes": {
-      "base": -0.6504,
-      "fairness": 2.7676,
-      "them": 0.0034,
-      "soon": 0.0068
+      "base": -0.6457,
+      "fairness": 2.7819,
+      "them": 0.0033,
+      "soon": 0.0069
     }
   }
 }
