@@ -16,6 +16,7 @@ from fantasy.trade_finder import (A_WHILE, MANY_OUT, MIN_TARGET, MOST_PICKED, RU
                                   Found, Idea, Side, checkup, find, hurt_discount, needs, price_cut,
                                   starts, trade_values)
 
+from .cards import player_table
 from .league import been_hurt, fits, held, remember, tracker_now, typical_games
 
 FREE_AGENTS = 30
@@ -91,7 +92,7 @@ def comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], planne
             p, played = info.loc[pid], tracker.games.get(pid, [])
             back = p["returns"]
             rows.append({
-                "Side": side, "Player": p["name"], "Team": TEAMS[p["team"]],
+                "Side": side, "Player": [pid], "Team": TEAMS[p["team"]],
                 **({"Trade value": values.get(pid, 0.0)} if values else {}),
                 "Per game": typical[pid],
                 "Games left": sum(pid in d for d in planner.days.values()),
@@ -166,12 +167,14 @@ def show_idea(idea: Idea, league: League, team_id: int, now: RestOfSeason, track
               names: dict[int, str], hurt: set[int], check: Checkup, open_first: bool) -> None:
     values, planner, labels = now.values, now.planner, now.labels(team_id)
 
-    def side(ids: frozenset) -> str:
-        ranked = sorted(ids, key=lambda p: -values.get(p, 0))
-        listed = " + ".join(("⚠️ " if p in hurt else "")
-                            + (labels[p].name.split()[0] + " " if p in labels else "")
-                            + f"{names[p]} ({values.get(p, 0):.0f})" for p in ranked)
-        return listed + (f" = {sum(values.get(p, 0) for p in ids):.0f}" if len(ids) > 1 else "")
+    def side(ids: frozenset) -> list:
+        parts = []
+        for p in sorted(ids, key=lambda p: -values.get(p, 0)):
+            mark = ("⚠️ " if p in hurt else "") + (labels[p].name.split()[0] + " " if p in labels
+                                                   else "")
+            parts += [*([" +", "\n"] if parts else []), *([mark] if mark else []), p,
+                      f" ({values.get(p, 0):.0f})"]
+        return parts + ([f" = {sum(values.get(p, 0) for p in ids):.0f}"] if len(ids) > 1 else [])
 
     def points(gives: frozenset, gets: frozenset, count) -> str:
         return " for ".join(f"{sum(map(count, ids)):,.0f}" for ids in (gives, gets))
@@ -180,13 +183,15 @@ def show_idea(idea: Idea, league: League, team_id: int, now: RestOfSeason, track
     with st.expander(f"{names[idea.target]} from {team}: "
                      f"{first.you:+.0f} points a matchup, {first.answer.lower()}",
                      expanded=open_first):
-        st.table(pd.DataFrame([{
+        player_table(pd.DataFrame([{
             "Offer": LABELS[n], "You give (value)": side(o.gives), "You get (value)": side(o.gets),
             "For you": f"{o.you:+.0f} a matchup", "For them": f"{o.them:+.0f} a matchup",
             "Looks fair to them": f"{o.fairness:.0%}", "Will they accept?": o.answer,
             "Total points so far": points(o.gives, o.gets, tracker.so_far),
             "Rest of season": points(o.gives, o.gets, planner.alone),
-        } for n, o in enumerate(idea.offers)]).set_index("Offer"))
+        } for n, o in enumerate(idea.offers)]), names,
+                     f"offers_{idea.team}_{'-'.join(map(str, sorted(first.gives | first.gets)))}",
+                     wrap=True)
         st.markdown(their_side(idea, team, values, names, planner, now.rosters, check))
         st.markdown("\n".join(heads_up(idea, team, now, tracker, names, labels)))
         if len(idea.offers) < len(LABELS):
@@ -568,11 +573,10 @@ def show_comparison(nba: NbaData, tracker: Tracker, typical: dict[int, float], p
                     labels: dict[int, Label], last: dt.date) -> None:
     number = st.column_config.NumberColumn(format="%.1f")
     whole = st.column_config.NumberColumn(format="%.0f")
-    st.dataframe(comparison(nba, tracker, typical, planner, values, gives, gets, labels),
-                 hide_index=True, width="stretch",
-                 column_config={"Per game": number, "Season avg": number,
-                                "Rest of season": whole, "Trade value": whole,
-                                "Total so far": whole})
+    player_table(comparison(nba, tracker, typical, planner, values, gives, gets, labels),
+                 dict(zip(nba.players["id"], nba.players["name"])), "comparison",
+                 {"Per game": number, "Season avg": number, "Rest of season": whole,
+                  "Trade value": whole, "Total so far": whole})
     st.caption(f"Through {last:%B} {last.day}. Per game is a normal game when they play. Rest of "
                "season is lower than that times games left, because everyone misses some. Players "
                "who are out count from the day ESPN expects them back.")

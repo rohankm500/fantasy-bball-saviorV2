@@ -14,6 +14,10 @@ Helps you win an ESPN points league. Anyone can use it: type in a league ID, the
 - **Trades:** what would help your team most, trades to offer that the other manager might really
   accept, and a calculator for any trade with as many players as you like.
 
+**Hover over any player's name** to see their ESPN photo, position rank, average, minutes, season total
+and how many leagues they're rostered in. It works in tables, dropdowns and sentences. On a phone, tap
+the name. The rank, average and total use your league's scoring.
+
 ## Put it online for free (Streamlit Community Cloud)
 1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
 2. Create an app from this repository. Pick the branch the code is on, and `app.py` as the main file.

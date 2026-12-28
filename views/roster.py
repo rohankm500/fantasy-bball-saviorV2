@@ -12,6 +12,7 @@ from fantasy.projection import MIN_GAMES, Tracker
 from fantasy.roster_outlook import CLOSE, KEEP, UPGRADE, outlook, reasons
 from fantasy.trade_finder import Side
 
+from .cards import injury_note, player_table
 from .league import held, hold, remember
 from .trades import rest_of_season
 
@@ -35,16 +36,9 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
     place = {p: n for n, p in enumerate(ranked, 1)}
     rows = sorted(found, key=lambda o: place[o.id])
 
-    def injury(pid: int) -> str:
-        p = info.loc[pid]
-        if p["injury"] == "ACTIVE":
-            return ""
-        back = f", back {p['returns'].month}/{p['returns'].day}" if p["returns"] else ""
-        return ("⚠️ Out" if p["injury"] in OUT else "⚠️ Day-to-day") + back
-
     mine, labels = held() & season.rosters[team_id], season.labels(team_id)
-    st.dataframe(pd.DataFrame({
-        "Player": [names[o.id] for o in rows],
+    player_table(pd.DataFrame({
+        "Player": [[o.id] for o in rows],
         "Trade value": [season.values[o.id] for o in rows],
         "League rank": [place[o.id] for o in rows],
         "Projected": [season.ahead[o.id] for o in rows],
@@ -53,8 +47,8 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
         "Vs free agent": [o.edge for o in rows],
         "Outlook": [MARKS[o.verdict] + (" 📌" if o.id in mine else "") for o in rows],
         "Label": [labels[o.id].name if o.id in labels else "" for o in rows],
-        "Heads up": [injury(o.id) for o in rows]}),
-        hide_index=True, width="stretch", height=36 * (len(rows) + 1) + 2, column_config={
+        "Heads up": [injury_note(info.loc[o.id]) for o in rows]}),
+        names, "your_players", {
             "Trade value": st.column_config.NumberColumn(
                 format="%.0f", help="The value the Trades tab uses. Out of 100, the most valuable "
                                     "player in your league. 0 is no better than a free agent."),
@@ -66,11 +60,10 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
                                     "misses some."),
             "Season avg": st.column_config.NumberColumn(format="%.1f"),
             "Last 15": st.column_config.NumberColumn(format="%.1f"),
-            "Outlook": st.column_config.TextColumn(width=140, help="📌 means you're holding them."),
+            "Outlook": st.column_config.TextColumn(help="📌 means you're holding them."),
             "Label": st.column_config.TextColumn(
-                width=110, help="Sell high means a hot streak that probably won't last, because "
+                help="Sell high means a hot streak that probably won't last, because "
                                 "their minutes haven't gone up. Leaguemates may pay for it."),
-            "Heads up": st.column_config.TextColumn(width=130),
             "Vs free agent": st.column_config.NumberColumn(
                 format="%+.0f", help="Points a week you'd lose by swapping this player for the "
                                      "best healthy free agent, for the rest of the season. Below "
@@ -95,7 +88,7 @@ def render(nba: NbaData, league: League, team_id: int, tracker: Tracker, version
             for o in group:
                 why = " ".join(reasons(o, names.get(o.instead, "an empty spot"),
                                        season.ahead[o.id]))
-                note = injury(o.id)
+                note = injury_note(info.loc[o.id])
                 sell = (f" **{labels[o.id].name}:** {labels[o.id].why}." if o.id in labels else "")
                 st.markdown(f"- **{names[o.id]}:** {why}" + (f" {note}." if note else "") + sell)
     st.caption("This looks at the rest of the season. The moves below only look at one matchup, so "

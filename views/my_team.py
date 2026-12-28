@@ -13,6 +13,7 @@ from fantasy.projection import Settings, Tracker, upcoming
 from fantasy.team import OPEN_SPOT, Planner
 
 from . import player, roster as players
+from .cards import player_table
 from .league import fits, held, remember, slots_left, tracker_now, typical_games
 from .matchup import day, matchup_end, opponent
 
@@ -120,8 +121,8 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
 
     def table(rows: list) -> pd.DataFrame:
         return pd.DataFrame({
-            "Add": [names[m.add] for m in rows],
-            "Drop": [names[m.drop] if m.drop else "Nobody (open spot)" for m in rows],
+            "Add": [[m.add] for m in rows],
+            "Drop": [[m.drop] if m.drop else "Nobody (open spot)" for m in rows],
             "Points gained": [m.gain for m in rows],
             "Typical game": [f"{typical[m.add]:.0f} vs {typical[m.drop]:.0f}"
                              if m.drop else f"{typical[m.add]:.0f}" for m in rows],
@@ -138,14 +139,14 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     if plan:
         st.caption("Do them in this order. Each one counts the moves above it, and only counts "
                    "days the player would make your lineup. Check your league's limit on moves.")
-        st.dataframe(table(plan), hide_index=True, width="stretch", column_config=columns)
+        player_table(table(plan), names, "best_moves", columns)
     else:
         st.write("No free agent would add even a point to your lineup. Standing pat is best."
                  if drops else "Everyone on your team is on the never drop list.")
     others = [m for m in single if m.gain >= WORTH_A_MOVE][:20]
     if others:
         with st.expander("If you only make one move"):
-            st.dataframe(table(others), hide_index=True, width="stretch", column_config=columns)
+            player_table(table(others), names, "one_move", columns)
 
     st.subheader("Your best lineup", anchor=False)
     date = st.selectbox("Day", sorted(days), format_func=lambda d: f"{d:%A} {d.month}/{d.day}")
@@ -154,10 +155,10 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     if mine.empty:
         st.write("Nobody on your team plays.")
         return
-    st.dataframe(pd.DataFrame({
+    player_table(pd.DataFrame({
         "Slot": [SLOTS.get(lineup.get(p, BENCH), "Bench") for p in mine["id"]],
-        "Player": mine["name"].to_list(), "Projected": mine["expected"].to_list(),
+        "Player": [[p] for p in mine["id"]], "Projected": mine["expected"].to_list(),
         "Game": [opponent(g) for g in mine.to_dict("records")],
         "Heads up": [player.chance_note(g) for g in mine.to_dict("records")],
-        "Team": mine["team"].map(TEAMS).to_list()}), hide_index=True, width="stretch",
-        column_config={"Projected": st.column_config.NumberColumn(format="%.1f")})
+        "Team": mine["team"].map(TEAMS).to_list()}),
+        names, "best_lineup", {"Projected": st.column_config.NumberColumn(format="%.1f")})

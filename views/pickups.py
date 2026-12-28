@@ -125,7 +125,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
         return "⚠️ " + ", ".join(notes) if notes else ""
 
     table = pd.DataFrame({
-        "Player": f["name"],
+        "Player": [[pid] for pid in f["id"]],
         "Projected": f["expected"],
         "Form": f["tag"].map(player.TAGS),
         "Why": [reason(p, absent[p["team"]], names, settings.learned)
@@ -148,7 +148,7 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     number = st.column_config.NumberColumn(format="%.1f")
     st.caption(f"Projected fantasy points for {day:%A, %B} {day.day} only. "
                "Click a player's name to see the math.")
-    row = player.table(table, f"table_{day}_{'-'.join(wanted or [])}", {
+    row = player.table(table, names, f"table_{day}_{'-'.join(wanted or [])}", {
         "Projected": number, "Season avg": number,
         "Adds to your lineup": st.column_config.NumberColumn(
             format="%+.1f", help="Extra points for your best lineup that day. 0 means they'd sit "

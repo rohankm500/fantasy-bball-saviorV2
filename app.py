@@ -5,7 +5,7 @@ import streamlit as st
 
 from fantasy import espn
 from fantasy.projection import Settings
-from views import league, matchup, my_team, pickup_plan, pickups, trades, win_odds
+from views import cards, league, matchup, my_team, pickup_plan, pickups, trades, win_odds
 
 st.set_page_config(page_title="Fantasy NBA helper", page_icon="🏀", layout="wide")
 st.title("Fantasy NBA helper", anchor=False)
@@ -27,6 +27,7 @@ logs = league.remember("logs", version, lambda: espn.score(nba, scoring))
 last_season = league.remember("last_season", version,
                               lambda: espn.score_last_season(nba, scoring))
 settings = Settings(learned=True)
+cards.show_on_hover(league.remember("cards", version, lambda: cards.card_details(nba, logs)))
 
 pickups_tab, matchup_tab, team_tab, trades_tab = st.tabs(
     ["Daily pickups", "Rest of matchup", "My team", "Trades"], key="tab", on_change="rerun")

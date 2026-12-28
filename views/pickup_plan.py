@@ -12,6 +12,7 @@ from fantasy.pickup_plan import Plan, Scheduler, open_spots
 from fantasy.projection import Settings, upcoming
 from fantasy.team import Planner
 
+from .cards import player_table
 from .league import fits, held, remember, slots_left, tracker_now, typical_games
 from .matchup import opponent
 from .my_team import best_to_keep
@@ -137,14 +138,14 @@ def show(plans: list[tuple[float, Plan]], schedule: Scheduler, f: pd.DataFrame,
                 if step.add in rosters[d] and step.add in schedule.planner.lineup(d, rosters[d])]
         rows.append({
             "When": "Today" if step.date == today else label(step.date),
-            "Add": names[step.add],
-            "Drop": names[step.drop] if step.drop > 0 else "Nobody (open spot)",
+            "Add": [step.add],
+            "Drop": [step.drop] if step.drop > 0 else "Nobody (open spot)",
             "Points gained": gain,
             "Games you get": ", ".join(f"{d:%a} {games[step.add, d]}" for d in used),
             "Keep until": (f"{leaves[step.add]:%A}" if step.add in leaves
                            else f"{end:%A} (the end)"),
             "Heads up": "⚠️ On waivers" if league.status[step.add] == "WAIVERS" else ""})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+    player_table(pd.DataFrame(rows), names, "pickup_plan", {
         "Points gained": st.column_config.NumberColumn(format="%+.1f"),
         "Games you get": st.column_config.TextColumn(width="medium")})
     if len(plan) < most:
