@@ -37,8 +37,12 @@ EARLY_DAYS = 14          # days into a season before "hardly played" means somet
 # measured these from players who came back in past seasons.
 LAST_SEASON_WORTH = 5    # last season's average counts as this many of this season's games
 COMEBACK_GAME = 0.91     # how much of that they give in the games they play
-COMEBACK = 0.64          # and per team game, because they also miss more. Healthy players give 0.80
-HEALTHY = 0.80
+COMEBACK = 0.64          # and per team game, because they also miss more
+LONG_OUT = 1 / 3         # someone hurt who has played less of the season than this is still judged
+#                          partly by last season, when it comes to how they look to other managers
+LATELY = 7               # games in a hot or cold streak
+STREAK = 0.15            # how far from their average those games have to be
+STEADY_MINUTES = 3.0     # a streak without a bigger change in minutes than this probably won't last
 AWAY_DAYS = 8            # returning: last played this long before the team's latest game
 TRADE = json.loads((Path(__file__).parent / "trade_formula.json").read_text())
 LEARNED = json.loads((Path(__file__).parent / "learned_formula.json").read_text())
@@ -202,8 +206,13 @@ class Tracker:
         """Last season's average mixed with this season's few games, before it's marked down. None
         if they've played enough this season to go by that, or not enough last season."""
         games = self.games.get(pid, [])
+        return None if len(games) >= MIN_GAMES else self.mixed(pid)
+
+    def mixed(self, pid: int) -> float | None:
+        """This season's games and last season's average together. None without a last season."""
+        games = self.games.get(pid, [])
         gp, _, points = self.last_season.get(pid, (0, 0, 0))
-        if len(games) >= MIN_GAMES or gp < LAST_SEASON_GAMES:
+        if gp < LAST_SEASON_GAMES:
             return None
         return ((LAST_SEASON_WORTH * points / gp + sum(g["fp"] for g in games))
                 / (LAST_SEASON_WORTH + len(games)))
@@ -218,15 +227,51 @@ class Tracker:
         found = self.trade_terms(pid)
         return max(0.0, sum(w * found[k] for k, w in TRADE["players"].items()))
 
-    def looks_like(self, pid: int, hurt: bool = False) -> float:
-        """What most people go by: the season average, or a guess if they've hardly played. A long
-        injury takes some off, so it's fair next to a healthy player's season average."""
+    def looks_like(self, pid: int, hurt: bool = False, streak_counts: float = 0.0) -> float:
+        """What other managers expect in a game they play: the season average, moved a little by a
+        streak that probably won't last. Someone who's been hurt most of the season is judged
+        partly by last season, less what players coming back usually lose."""
         games = self.games.get(pid, [])
-        if hurt and (comeback := self.comeback(pid)) is not None:
-            return COMEBACK / HEALTHY * comeback
+        if (hurt and (len(games) < MIN_GAMES or self.share_played(pid) < LONG_OUT)
+                and (mixed := self.mixed(pid)) is not None):
+            return COMEBACK_GAME * mixed
         if len(games) < MIN_GAMES:
             return self.typical(pid, hurt)
-        return sum(g["fp"] for g in games) / len(games)
+        return self.average(pid) * (1 + streak_counts * self.streak(pid))
+
+    def average(self, pid: int) -> float:
+        games = self.games.get(pid, [])
+        return self.so_far(pid) / len(games) if games else 0.0
+
+    def so_far(self, pid: int) -> float:
+        """Every fantasy point they've scored this season."""
+        return sum(g["fp"] for g in self.games.get(pid, []))
+
+    def share_played(self, pid: int) -> float:
+        """The share of their team's games they've played."""
+        if not self.days:
+            return 1.0
+        games = len(self.games.get(pid, []))
+        return games / max(games, self.team_games[self.team[pid]]) if games else 0.0
+
+    def days_out(self, pid: int, today: dt.date) -> int:
+        """Days since they last played. A big number if they haven't played this season."""
+        games = self.games.get(pid, [])
+        return (today - games[-1]["date"]).days if games else 999
+
+    def streak(self, pid: int) -> float:
+        """How far above or below their average they've been lately, as a share of it. 0 unless
+        it's a real streak in about the same minutes, which is the kind that usually fades."""
+        games = self.games.get(pid, [])
+        average = self.average(pid)
+        if len(games) < 2 * LATELY or average <= 0:
+            return 0.0
+        last = games[-LATELY:]
+        change = sum(g["fp"] for g in last) / LATELY / average - 1
+        minutes = sum(g["min"] for g in last) / LATELY - sum(g["min"] for g in games) / len(games)
+        if abs(change) < STREAK or minutes * (1 if change > 0 else -1) >= STEADY_MINUTES:
+            return 0.0
+        return change
 
     def trade_terms(self, pid: int) -> dict[str, float]:
         """What a trade formula can use to guess a player's rest of the season, all in points."""

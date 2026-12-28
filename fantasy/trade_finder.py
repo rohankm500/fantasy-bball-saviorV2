@@ -1,17 +1,20 @@
-"""Finds trades worth offering, with two sweeter offers ready if the first is turned down.
+"""Finds trades worth offering that the other manager might really accept.
 
-Three different questions, with three different answers:
+Four different questions, with four different answers:
 - What will it do for you? The trade formula: some of the change in your best lineups, plus some of
   the change in all the points on your roster. tests/trade_model learned how much of each from what
   trades in past seasons really did.
-- What will it do for them? The same formula, from their side. Most of what you gain, they lose, so
-  trades that help both teams are rarer and smaller.
-- Will it look fair to them? Trade value, from season averages, because that's what most people go
-  by. It's how much a player adds over a free agent, out of 100, the league's most valuable player.
+- What will it do for them? The same formula, from their side. A team with a lot of players out also
+  cares about the next two weeks.
+- Will it look fair to them? Trade value: how much better than a free agent a player is when they
+  play, times the games they should play, out of 100, the league's most valuable player.
+- Will they say yes? A guess learned from made-up managers in tests/trade_model/accept.py.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
+import math
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -21,23 +24,60 @@ from pathlib import Path
 from .team import OPEN_SPOT, Planner
 
 FORMULA = json.loads((Path(__file__).parent / "trade_formula.json").read_text())
+
+
+@dataclass(frozen=True)
+class Rules:
+    """What makes an offer worth sending. tests/trade_model/accept.py picks these."""
+    fairness: float       # value they get / value they give up has to be at least this
+    they_lose: float      # the most points a week their team may lose
+    streak: float         # how much of a streak shows up in a player's value
+    missed: float         # the most value a player can lose for games they've already missed
+    hurt_team: float      # value taken off hurt players on a team with a lot of players out
+    hurt_longer: float    # the same, if that team has been hurt for a while
+    yes: dict[str, float]   # the weights behind Offer.yes
+
+
+RULES = Rules(**json.loads((Path(__file__).parent / "trade_accept.json").read_text())["rules"])
 FREE_AGENT_RANK = 10     # "a free agent" means the average of this many of the best
 DROPS_TRIED = 6
 SAMPLE_DAYS = 21         # the first look at a trade only checks this many days
+LUCK = 0.8               # how much of a player's extra games in that sample reach the lineup
 EACH_SIDE = 2            # most players per side in a suggested trade
-OPENING_FAIRNESS = 0.85  # value they get / value they give up, in the first offer
 STEP = 0.07              # each backup offer has to be at least this much fairer
 MOST_FAIR = 1.60         # never suggest overpaying by more than this
 MOST_PICKED = 3          # players you can ask to be in every offer, on each side
 MIN_TARGET = 10          # trade value; anyone lower isn't worth a trade
 MIN_GAIN = 1.0           # points a week you must still gain, even in the last offer
-TARGETS_CHECKED = 40
-IDEAS_CHECKED = 12
-OFFERS_CHECKED = 16      # per target
+MARGIN = 4.0             # points a week the first look may be off by
+TARGETS_CHECKED = 24
+IDEAS_CHECKED = 10
+OFFERS_CHECKED = 12      # per target
+MANY_OUT = 3             # players out. The average team has about 2
+A_WHILE = 14             # days out. A team is hurting for a while once MANY_OUT players reach this
+SOON = 14                # days that matter most to a team like that
+STARS = 50               # a "star" is one of this many best players
+LIKELY, MAYBE = 0.50, 0.30   # chances of a yes
+
+
+def price_cut(share_played: float, missed: float = RULES.missed) -> float:
+    """What's left of a player's value after the games they've already missed."""
+    return 1 - missed * (1 - share_played)
+
+
+def hurt_discount(days_out: Iterable[int], rules: Rules = RULES) -> float:
+    """What comes off a team's hurt players, from how long each of them has been out. More injuries
+    mean the team needs healthy players now, and even more so when it's been going on a while."""
+    days_out = list(days_out)
+    if len(days_out) < MANY_OUT:
+        return 0.0
+    return rules.hurt_longer if sum(d >= A_WHILE for d in days_out) >= MANY_OUT else rules.hurt_team
 
 
 def trade_values(planner: Planner, rostered: Iterable[int], free: Iterable[int],
-                 typical: dict[int, float]) -> dict[int, float]:
+                 typical: dict[int, float], left: dict[int, float] | None = None,
+                 ) -> dict[int, float]:
+    """typical is a game they play. left is the share of their value that's left after any cuts."""
     def per_game(pid: int) -> float:
         """Counting games they'll miss, so a star who's out for months isn't a normal free agent."""
         games = sum(pid in points for points in planner.days.values())
@@ -46,8 +86,8 @@ def trade_values(planner: Planner, rostered: Iterable[int], free: Iterable[int],
     best = sorted(map(per_game, free), reverse=True)[:FREE_AGENT_RANK]
     floor = sum(best) / len(best) if best else 0.0
     # Points already include the chance to play, so dividing by typical gives expected games.
-    above = {p: max(0.0, planner.alone(p) * (1 - floor / typical[p])) if typical.get(p, 0) > 0
-             else 0.0 for p in rostered}
+    above = {p: max(0.0, planner.alone(p) * (1 - floor / typical[p])) * (left or {}).get(p, 1.0)
+             if typical.get(p, 0) > 0 else 0.0 for p in rostered}
     top = max(above.values(), default=0.0)
     return {p: 100 * v / top if top else 0.0 for p, v in above.items()}
 
@@ -56,11 +96,14 @@ class Side:
     """One fantasy team, with the parts of a trade check that don't depend on the trade."""
 
     def __init__(self, planner: Planner, roster: set[int], free: Iterable[int],
-                 weights: dict[str, float] | None = None) -> None:
+                 weights: dict[str, float] | None = None, full: Planner | None = None) -> None:
+        """If planner only has a sample of the days, full is the one with all of them."""
         self.planner, self.roster = planner, set(roster)
         self.weights = weights or FORMULA["trade"]
         self.now = planner.total(self.roster)
         self.weeks = max(len(planner.days), 1) / 7
+        self.full = full or planner
+        self.full_weeks = max(len(self.full.days), 1) / 7
         # Who'd be missed least, and which free agents would help most.
         self.spare = sorted(self.roster, key=lambda p: self.now - planner.total(self.roster - {p}))
         self.pickups = [m.add for m in planner.moves(self.roster, free, [OPEN_SPOT])]
@@ -69,7 +112,7 @@ class Side:
             p for slot in planner.slots
             for p in [q for q in by_points if slot in planner.fits.get(q, ())][:2]]))
         self._with_pickup: dict[tuple, set[int]] = {}
-        self._alone: dict[int, float] = {}
+        self._alone: dict[int, tuple[float, float]] = {}
 
     def before(self, added: tuple[int, ...]) -> set[int]:
         """The roster to compare with. If a trade opens a spot for a free agent, the trade only
@@ -82,9 +125,11 @@ class Side:
             self._with_pickup[added] = max((self.roster, roster), key=self.planner.total)
         return self._with_pickup[added]
 
-    def alone(self, pid: int) -> float:
+    def alone(self, pid: int) -> tuple[float, float]:
+        """A player's points a week, over every day and over the planner's days."""
         if pid not in self._alone:
-            self._alone[pid] = self.planner.alone(pid)
+            self._alone[pid] = (self.full.alone(pid) / self.full_weeks,
+                                self.planner.alone(pid) / self.weeks)
         return self._alone[pid]
 
     def after(self, gives: frozenset, gets: frozenset, exact: bool = True,
@@ -111,14 +156,23 @@ class Side:
 
     def parts(self, before: set[int], after: set[int]) -> dict[str, float]:
         """What the trade formula adds up, in points a week."""
-        return {"lineup": (self.planner.total(after) - self.planner.total(before)) / self.weeks,
-                "points": (sum(map(self.alone, after - before))
-                           - sum(map(self.alone, before - after))) / self.weeks}
+        lineup = (self.planner.total(after) - self.planner.total(before)) / self.weeks
+        points, sampled = (sum(self.alone(p)[n] for p in after - before)
+                           - sum(self.alone(p)[n] for p in before - after) for n in (0, 1))
+        # A player can have more games than usual on the sampled days. Take most of that luck out.
+        return {"lineup": lineup + LUCK * (points - sampled), "points": points}
 
     def change(self, gives: frozenset, gets: frozenset, exact: bool = True) -> float:
         """The trade formula: points a week your lineup should gain."""
         roster, added, _ = self.after(gives, gets, exact)
         return sum(self.weights[k] * v for k, v in self.parts(self.before(added), roster).items())
+
+
+def chance_of_yes(fairness: float, them: float, soon: float, weights: dict[str, float]) -> float:
+    """A guess at whether they'd accept, from how it looks and what it does for their team."""
+    x = (weights["base"] + weights["fairness"] * math.log(max(fairness, 0.05))
+         + weights["them"] * them + weights["soon"] * soon)
+    return 1 / (1 + math.exp(-max(-30.0, min(30.0, x))))
 
 
 @dataclass(frozen=True)
@@ -128,41 +182,48 @@ class Offer:
     you: float        # points a week, by the trade formula
     fairness: float   # trade value they get / trade value they give up
     them: float = 0.0   # points a week for their team, by the same formula
+    soon: float = 0.0   # the same for them, but only the next SOON days
+    you_soon: float = 0.0
+    yes: float = 1.0    # a guess at the chance they accept
+
+    @property
+    def score(self) -> float:
+        """What it's worth to offer: your gain, if they say yes."""
+        return self.you * self.yes if self.you > 0 else self.you
+
+    @property
+    def answer(self) -> str:
+        return ("Likely yes" if self.yes >= LIKELY else "Maybe" if self.yes >= MAYBE
+                else "Long shot")
 
 
 @dataclass(frozen=True)
 class Idea:
     team: int
     target: int
-    offers: tuple[Offer, ...]   # the opening offer, then one or two backups
+    offers: tuple[Offer, ...]   # the opening offer, then up to two backups
 
 
-def ladder(offers: list[Offer], best_first: bool = False,
-           least: float = MIN_GAIN, least_them: float = float("-inf")) -> tuple[Offer, ...]:
-    """An opening offer and up to two backups. Each is fairer to them than the last, and does at
-    least as much for their team. Picks the set
-    with the most backups, then the one that's best for you. With best_first, it always opens with
-    whatever gains you the most."""
-    good = sorted((o for o in offers if o.fairness >= OPENING_FAIRNESS and o.you >= least
-                   and o.them >= least_them),
-                  key=lambda o: o.fairness)
-    best: tuple[Offer, ...] = ()
+@dataclass(frozen=True)
+class Found:
+    small: list[Idea]    # you gain, and they lose little or nothing
+    both: list[Idea]     # their team gets better too
 
-    def score(steps: tuple[Offer, ...]) -> tuple[float, int, float]:
-        opening = steps[0].you if best_first and steps else float("-inf")
-        return opening, len(steps), sum(o.you for o in steps)
 
-    def grow(steps: tuple[Offer, ...]) -> None:
-        nonlocal best
-        if score(steps) > score(best):
-            best = steps
-        if len(steps) < 3:
-            for o in good:
-                if not steps or (o.fairness >= steps[-1].fairness + STEP
-                                 and o.you <= steps[-1].you and o.them >= steps[-1].them):
-                    grow((*steps, o))
-    grow(())
-    return best
+def ladder(offers: list[Offer]) -> tuple[Offer, ...]:
+    """The offer that's worth the most to send, then up to two backups. Each backup is fairer to
+    them than the last, and does at least as much for their team."""
+    if not offers:
+        return ()
+    steps = [max(offers, key=lambda o: (o.score, o.fairness))]
+    while len(steps) < 3:
+        last = steps[-1]
+        after = [o for o in offers if o.fairness >= last.fairness + STEP and o.you <= last.you
+                 and o.them >= last.them]
+        if not after:
+            break
+        steps.append(max(after, key=lambda o: (o.you, o.fairness)))
+    return tuple(steps)
 
 
 def groups(roster: Iterable[int], most: int = EACH_SIDE,
@@ -173,89 +234,124 @@ def groups(roster: Iterable[int], most: int = EACH_SIDE,
             if always or c]
 
 
+def first_days(planner: Planner, most: int) -> Planner:
+    """The same planner, for only the next few days."""
+    if not planner.days:
+        return planner
+    end = min(planner.days) + dt.timedelta(most)
+    return Planner({d: p for d, p in planner.days.items() if d < end}, planner.fits, planner.slots)
+
+
 def find(planner: Planner, mine: set[int], others: dict[int, set[int]], free: list[int],
          values: dict[int, float], keep: Iterable[int] = (), most: int = 5,
          per_team: int = 2, weights: dict[str, float] | None = None,
          offering: Iterable[int] = (), wanting: Iterable[int] = (),
-         least: float = MIN_GAIN, both: bool = False) -> list[Idea]:
+         many_out: Iterable[int] = (), rules: Rules = RULES, any_price: bool = False) -> Found:
     """The best trade ideas, never giving up anyone in keep.
 
     With offering, every offer gives up all of those players (up to MOST_PICKED). With wanting, only
     the teams that have those players are tried, and every offer gets all the ones that team has.
-    Either way the ideas are ranked by what you gain, one good offer is enough, and smaller returns
-    count too. least is the smallest gain to show, which can be a loss. With both, every offer has
-    to make their team better too."""
-    offering, wanting = frozenset(offering), frozenset(wanting)
+    many_out are teams with a lot of players out: a trade that helps them over the next SOON days is
+    fine too. any_price skips the limits on what each team loses, to show what a player would cost."""
+    offering, wanting, many_out = frozenset(offering), frozenset(wanting), set(many_out)
     size, picked = len(offering), bool(offering or wanting)
     if wanting:
         others = {t: r for t, r in others.items() if wanting & r}
+    others = {t: r for t, r in others.items() if r}
     days = sorted(planner.days)
     step = max(1, len(days) // SAMPLE_DAYS)
     quick = Planner({d: planner.days[d] for d in days[::step]}, planner.fits, planner.slots)
-    me = Side(quick, mine, free, weights)
+    near = first_days(planner, SOON)
     price = lambda ids: sum(values.get(p, 0.0) for p in ids)  # noqa: E731
+
+    def section(o: Offer, team: int, margin: float = 0.0) -> str | None:
+        if any_price:
+            return "small"
+        if o.you < MIN_GAIN - margin:
+            return None
+        if o.them >= MIN_GAIN:
+            return "both"
+        fine = o.them >= -rules.they_lose - margin
+        return "small" if fine or (o.soon >= MIN_GAIN - margin and team in many_out) else None
+
+    me = Side(quick, mine, free, weights, planner)
     my_groups = [(g, price(g)) for g in groups(
         mine - set(keep), MOST_PICKED if wanting else max(EACH_SIDE, min(size + 1, MOST_PICKED)),
         offering)]
-    found: dict[tuple[int, int], list[tuple]] = defaultdict(list)
+    first_look: dict[str, dict[tuple, list[Offer]]] = {
+        "small": defaultdict(list), "both": defaultdict(list)}
+    soon_sides = {t: Side(near, r, free, weights) for t, r in others.items()}
     for team, roster in others.items():
-        if not roster:
-            continue
-        want = wanting & roster
-        them = Side(quick, roster, free, weights) if both else None
+        want, them = wanting & roster, Side(quick, roster, free, weights, planner)
         for gets in groups(roster, max(EACH_SIDE, size, len(want)), want):
             cost, target = price(gets), max(want or gets, key=lambda p: values.get(p, 0.0))
             if cost <= 0 or (values.get(target, 0.0) < MIN_TARGET and not picked):
                 continue
             for gives, paid in my_groups:
-                if not OPENING_FAIRNESS <= paid / cost <= MOST_FAIR:
+                if not rules.fairness <= paid / cost <= MOST_FAIR:
                     continue
                 if len(gives) == len(gets) == 2 and min(
                         values.get(p, 0.0) for p in gives | gets) < MIN_TARGET and not picked:
                     continue   # the same as a smaller trade with leftovers attached
                 you = me.change(gives, gets, exact=False)
-                if (you > least / 2 or least < 0) and (
-                        not them or them.change(gets, gives, exact=False) > MIN_GAIN / 2):
-                    found[team, target].append((you, gives, gets, paid / cost))
+                if you < MIN_GAIN / 2 and not any_price:
+                    continue
+                change = them.change(gets, gives, exact=False)
+                soon = soon_sides[team].change(gets, gives, exact=False)
+                o = Offer(gives, gets, you, paid / cost, change, soon,
+                          yes=chance_of_yes(paid / cost, change, soon, rules.yes))
+                if name := section(o, team, MARGIN):
+                    first_look[name][team, target].append(o)
+                    if name == "both" and change < MIN_GAIN + MARGIN:   # could go either way
+                        first_look["small"][team, target].append(o)
+                    elif name == "small" and change > MIN_GAIN - MARGIN and not any_price:
+                        first_look["both"][team, target].append(o)
+
     # A closer look at the best ones, over every day that's left.
-    me, sides = Side(planner, mine, free, weights), {}
+    me, me_soon, sides = Side(planner, mine, free, weights), Side(near, mine, free, weights), {}
+    known: dict[tuple, Offer] = {}
 
-    def closer(team: int, options: list[tuple], exact: bool) -> list[Offer]:
-        if team not in sides:
-            sides[team] = Side(planner, others[team], free, weights)
-        return [Offer(gives, gets, me.change(gives, gets, exact), fair,
-                      sides[team].change(gets, gives, exact)) for _, gives, gets, fair in options]
+    def closer(o: Offer, team: int, exact: bool) -> Offer:
+        if (o.gives, o.gets, exact) not in known:
+            if team not in sides:
+                sides[team] = Side(planner, others[team], free, weights)
+            change = sides[team].change(o.gets, o.gives, exact)
+            soon = soon_sides[team].change(o.gets, o.gives, exact)
+            known[o.gives, o.gets, exact] = Offer(
+                o.gives, o.gets, me.change(o.gives, o.gets, exact), o.fairness, change, soon,
+                me_soon.change(o.gives, o.gets, exact) if exact else 0.0,
+                chance_of_yes(o.fairness, change, soon, rules.yes))
+        return known[o.gives, o.gets, exact]
 
-    least_them = MIN_GAIN if both else float("-inf")
-
-    drafts = []
-    ranked = sorted(found, key=lambda k: -max(o[0] for o in found[k]))[:TARGETS_CHECKED]
-    for key in ranked:
-        # The best for you at every level of fairness, so there's something to fall back on.
-        levels: dict[int, int] = defaultdict(int)
-        options = []
-        for o in sorted(found[key], key=lambda o: -o[0]):
-            level = int((o[-1] - OPENING_FAIRNESS) / STEP)
-            if levels[level] < 3 and len(options) < OFFERS_CHECKED:
-                levels[level] += 1
-                options.append(o)
-        steps = ladder(closer(key[0], options, exact=False), picked, least, least_them)
-        opening = steps[0].you if picked and steps else float("-inf")
-        rank = opening, len(steps), sum(o.you for o in steps)
-        drafts.append((rank, key, options))
-    # Everything that's shown is measured exactly.
-    ideas = []
-    for _, key, options in sorted(drafts, key=lambda d: d[0], reverse=True)[:IDEAS_CHECKED]:
-        if len(steps := ladder(closer(key[0], options, exact=True), picked, least,
-                                    least_them)) > (0 if picked else 1):
-            ideas.append(Idea(*key, steps))
-    ideas.sort(key=lambda i: -i.offers[0].you if picked else
-               (-len(i.offers), -sum(o.you for o in i.offers)))
-    kept: list[Idea] = []
-    for idea in ideas:
-        if sum(k.team == idea.team for k in kept) < per_team and len(kept) < most:
-            kept.append(idea)
-    return kept
+    result = {}
+    for name, found in first_look.items():
+        ranked = sorted(found, key=lambda k: -max(o.score for o in found[k]))[:TARGETS_CHECKED]
+        drafts = []
+        for team, target in ranked:
+            # The best for you at every level of fairness, so there's something to fall back on.
+            levels: dict[int, int] = defaultdict(int)
+            options = []
+            for o in sorted(found[team, target], key=lambda o: -o.score):
+                level = int((o.fairness - rules.fairness) / STEP)
+                if levels[level] < 3 and len(options) < OFFERS_CHECKED:
+                    levels[level] += 1
+                    options.append(o)
+            near_enough = [c.score for o in options
+                           if section(c := closer(o, team, False), team, MARGIN / 2)]
+            if near_enough:
+                drafts.append((max(near_enough), team, target, options))
+        # Everything that's shown is measured exactly.
+        ideas = []
+        for _, team, target, options in sorted(drafts, key=lambda d: -d[0])[:IDEAS_CHECKED]:
+            if steps := ladder([c for o in options
+                                if section(c := closer(o, team, True), team) == name]):
+                ideas.append(Idea(team, target, steps))
+        kept: list[Idea] = []
+        for idea in sorted(ideas, key=lambda i: -i.offers[0].score):
+            if sum(k.team == idea.team for k in kept) < per_team and len(kept) < most:
+                kept.append(idea)
+        result[name] = kept
+    return Found(**result)
 
 
 @dataclass(frozen=True)

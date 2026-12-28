@@ -11,8 +11,8 @@ Helps you win an ESPN points league. Anyone can use it: type in a league ID, the
   credit for them. Enter how many adds you have left, and **Plan your pickups** gives you a day-by-day
   plan of who to add, who to drop and when.
 - **My team:** who to add and who to drop, in order, plus your best lineup for each day.
-- **Trades:** what would help your team most, trades to offer (each with two backup offers), and a
-  calculator for any trade with as many players as you like.
+- **Trades:** what would help your team most, trades to offer that the other manager might really
+  accept, and a calculator for any trade with as many players as you like.
 
 ## Put it online for free (Streamlit Community Cloud)
 1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
@@ -51,30 +51,38 @@ day ESPN expects them back. These percentages are starting guesses, in `fantasy/
 record shows how often each group really plays, so they can be corrected.
 
 ### Trades
-**Find trades** tries every trade with up to two players a side and answers two questions:
+**Find trades** tries every trade with up to two players a side and shows two lists:
+
+- **Realistic small wins:** you gain, and it still looks fair to them.
+- **Helps both teams:** their team gets better for the rest of the season too. Sometimes there are none.
+
+The best mix of points for you and a chance of a yes comes first. Each offer is judged four ways:
 
 - **Is it good for you?** A formula learned from past seasons adds up part of the change in your best
   lineups and part of the change in all your players' points. It also counts on players missing some
   games.
-- **Does it look fair to them?** A player's **trade value** is how much they'd add over a free agent, out
-  of 100, the most valuable player in your league. It uses season averages, because that's what most
-  people go by.
+- **What does it do for them?** The same formula, for their team. A team with 3 or more players out also
+  cares about the next two weeks, so they may sell a hurt star for healthy players.
+- **Does it look fair to them?** **Trade value** is how much better than a free agent a player is when
+  they play, times the games they should play, out of 100, the most valuable player in your league.
+  Players lose some for games they've already missed. Players hurt most of the season are judged partly
+  by last season, less 9%, because that's
+  [what players coming back like that gave](tests/trade_model/comebacks.py). Hurt players on a team with 3
+  or more players out are 15% cheaper, or 25% if 3 or more of them have been out at least two weeks.
+- **Will they accept?** Likely yes, maybe or long shot. It's a guess learned from
+  [made-up managers](tests/trade_model/accept_results.md), so it doesn't know your friends.
+
+**Labels** point out good times to deal:
+
+- 🔥 **Sell high:** your player is on a hot streak in about the same minutes, so it probably won't last.
+- 🛒 **Buy low:** another team's player is on a cold streak like that, or is a hurt star on a team with 3
+  or more players out.
 
 Pick **Players you want to trade** to only see deals that include them, or **Players you want** to see the
-best deals that get them.
-
-Every offer also shows what it would do for the other team, what they need, and how often they'd start
-the players they get. Most of what you gain, they lose, so **Must help both teams** finds fewer and
-smaller trades.
-
-The first offer is the best for you that still looks reasonable. Each backup is fairer to the other
-team and does at least as much for them.
-
-Players who've been hurt nearly all season are marked down from last season's average, because in past
-seasons players coming back like that gave less ([how that was measured](tests/trade_model/comebacks.py)).
+best deals that get them. Each backup offer is fairer to the other team and does at least as much for them.
 
 The model that learns the formula is in [`tests/trade_model`](tests/trade_model), with its
-[results](tests/trade_model/results.md).
+[results](tests/trade_model/results.md). `accept.py` there picks the rules for which offers to show.
 
 **My team** lists every player with their trade value, what the formula expects from them, and how much
 they beat the best free agent by for the rest of the season. Pick **Players you're holding** and no tab

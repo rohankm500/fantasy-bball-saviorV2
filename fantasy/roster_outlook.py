@@ -8,14 +8,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .projection import MIN_GAMES, TRADE, Tracker
+from .projection import LATELY, MIN_GAMES, STREAK, TRADE, Tracker
 from .trade_finder import Side
 
 KEEP, CLOSE, UPGRADE = "Keep", "Close call", "Could upgrade"
 CLEARLY_BETTER = 5.0     # points a week over the best free agent
 CLEARLY_WORSE = -10.0    # about 3 points a game. Less than that is well within a normal miss
-LATELY = 7               # games
-STREAK = 0.15
 MINUTES_MOVED = 3.0
 CUT_SHORT = 0.5          # of usual minutes
 

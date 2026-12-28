@@ -21,7 +21,7 @@ trade_train = importlib.util.module_from_spec(_spec)
 sys.modules["trade_train"] = trade_train
 _spec.loader.exec_module(trade_train)
 
-from fantasy.projection import (COMEBACK, COMEBACK_GAME, HEALTHY, LAST_SEASON_GAMES,  # noqa: E402
+from fantasy.projection import (COMEBACK, COMEBACK_GAME, LAST_SEASON_GAMES,  # noqa: E402
                                 LAST_SEASON_WORTH, MIN_GAMES, TRADE, Tracker)
 
 SEASONS = range(2022, 2027)
@@ -82,7 +82,7 @@ def main() -> None:
     back, healthy = rows[rows["back"]], rows[~rows["back"]]
     print(f"{len(back)} comebacks, {back['id'].nunique()} players, {len(SEASONS)} seasons")
     print(f"Healthy players give {scale(healthy['last'], healthy['per_team_game']):.2f} of their "
-          f"average per team game (the app uses {HEALTHY})")
+          "average per team game")
     old = np.sqrt(np.mean((back["per_team_game"] - TRADE["usual"] * back["last"]) ** 2))
     print(f"Going by last season alone, unmarked: missed by {old:.2f}")
     for worth in (3, LAST_SEASON_WORTH, 8, 20):
