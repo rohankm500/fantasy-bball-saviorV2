@@ -42,8 +42,9 @@ seasons, but [within the margin of error](tests/trade_model/results.md). These t
 - **Daily pickups:** free agents ranked by projected fantasy points for one day, and how many points
   each would add to your lineup. If your lineup is already full of better players, that's 0.
 - **Win chances** (in Rest of matchup): your odds this week and everyone else's, from playing out the
-  games left 10,000 times. [`tests/win_odds/check.py`](tests/win_odds/check.py) replays a league's
-  finished matchups to see whether the odds were honest.
+  games left 10,000 times, plus what you and your opponent should score each day.
+  [`tests/win_odds/check.py`](tests/win_odds/check.py) replays a league's finished matchups to see
+  whether the odds were honest.
 - **Rest of matchup:** the same for every game left in your matchup, so players with more games get
   credit for them. Enter how many adds you have left, and **Plan your pickups** gives you a day-by-day
   plan of who to add, who to drop and when.

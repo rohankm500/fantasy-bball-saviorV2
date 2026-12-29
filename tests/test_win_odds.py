@@ -45,6 +45,15 @@ def test_games_under_way_count_for_what_is_left():
     assert final(games={}, playing={2: Game(30)}).mean() == 0       # not on this team
 
 
+def test_points_by_day_add_up_to_the_final():
+    days = {DAY: {1: Game(30)}, DAY + dt.timedelta(1): {1: Game(20), 2: Game(10)}}
+    by_day = {}
+    x = play_out(100, (1, 2, 3), days, FITS, {0: 2}, np.random.default_rng(1), 40_000,
+                 playing={3: Game(40, left=.5)}, by_day=by_day)
+    assert 100 + sum(by_day.values()) == pytest.approx(x.mean())
+    assert by_day == pytest.approx({None: 20, **dict.fromkeys(days, 30 * SHOWS_UP)}, abs=.4)
+
+
 def test_a_better_team_wins_more_and_a_lead_matters_more_late():
     strong, weak = {p: Game(40) for p in (1, 2, 3)}, {p: Game(30) for p in (1, 2, 3)}
     a = final(roster=(1, 2, 3), games=strong, slots={0: 3})

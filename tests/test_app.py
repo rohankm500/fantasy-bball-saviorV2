@@ -139,6 +139,10 @@ def test_win_chances(fake):
     assert scores == ["105", "95"]                                   # the live ones
     finals = [m.value for m in at.metric if m.label == "Projected final"]
     assert all(float(f.replace(",", "")) > float(s) for f, s in zip(finals, scores))
+    days = next(d.value for d in at.dataframe if "Difference" in d.value)
+    assert list(days.columns) == ["Day", "You", "Squad 2", "Difference"] and len(days) >= 1
+    for name, now, final in zip(("You", "Squad 2"), scores, finals):
+        assert abs(float(now) + days[name].sum() - float(final.replace(",", ""))) <= .51
     assert any("10,000 simulations" in c.value for c in at.caption)
 
 

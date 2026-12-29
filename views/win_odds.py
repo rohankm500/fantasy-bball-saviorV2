@@ -16,13 +16,15 @@ from .league import fits, remember, slots_left, tracker_now, typical_games
 
 
 def simulate(nba: NbaData, tracker, league: League, settings: Settings, now: float,
-             end: dt.date) -> dict[int, np.ndarray]:
-    """Every team's final score in every run, starting from what ESPN showed at `now`."""
+             end: dt.date) -> tuple[dict[int, np.ndarray], dict[int, dict[dt.date, float]]]:
+    """Every team's final score in every run, starting from what ESPN showed at `now`, and the
+    average points each team adds on each day that still has games."""
     today = dt.datetime.fromtimestamp(now, EASTERN).date()
     s = nba.schedule
     games = s[(s["start"] > now - GAME_LENGTH) & (s["date"] <= end)]
     days: dict[dt.date, dict[int, Game]] = {}
     live: dict[int, Game] = {}
+    live_date = games.loc[games["start"] <= now, "date"].max()   # only used if one is under way
     if not games.empty:
         f = upcoming(tracker, nba.players, games, settings, today)
         guess = ({(p, d): x for p, d, x in zip(f["id"], f["date"], f["projection"])}
@@ -43,15 +45,21 @@ def simulate(nba: NbaData, tracker, league: League, settings: Settings, now: flo
                     else:
                         days.setdefault(g.date, {})[p["id"]] = Game(points, plays)
     can_play, rng, totals = fits(nba), np.random.default_rng(1), {}
+    daily: dict[int, dict[dt.date, float]] = {}
     for m in league.matchups:
         for team_id, score in zip(m.teams, m.scores):
             team = league.teams[team_id]
             starting = {x.id: live[x.id] for x in team.active
                         if x.slot in league.starters and x.id in live}
+            by_day: dict[dt.date | None, float] = {}
             totals[team_id] = play_out(
                 score, [x.id for x in team.active], days, can_play, league.starters, rng,
-                slots_on={today: slots_left(nba, league, team, today, now)}, playing=starting)
-    return totals
+                slots_on={today: slots_left(nba, league, team, today, now)}, playing=starting,
+                by_day=by_day)
+            under_way = by_day.pop(None)
+            daily[team_id] = {d: by_day.get(d, 0.0) + (under_way if d == live_date else 0.0)
+                              for d in sorted(set(games["date"]))}
+    return totals, daily
 
 
 def percent(x: float) -> str:
@@ -81,6 +89,24 @@ def show_mine(m: Matchup, team_id: int, league: League, totals: dict[int, np.nda
             a.metric("Score now", score(m.scores[side]))
             b.metric("Projected final", f"{final.mean():,.0f}")
             st.caption(f"Most likely between {low:,.0f} and {high:,.0f}")
+
+
+def show_days(m: Matchup, team_id: int, league: League,
+              daily: dict[int, dict[dt.date, float]], today: dt.date) -> None:
+    """What each side should score on each day that still has games."""
+    if len(m.teams) == 1 or not daily[team_id]:
+        return
+    other = m.teams[1 - m.teams.index(team_id)]
+    st.markdown("**Projected points per day**")
+    st.dataframe(pd.DataFrame([{
+        "Day": f"{d:%a} {d.month}/{d.day}" + (" (what's left)" if d <= today else ""),
+        "You": mine, league.teams[other].name: daily[other][d],
+        "Difference": mine - daily[other][d],
+    } for d, mine in daily[team_id].items()]), hide_index=True, width="stretch", column_config={
+        "You": st.column_config.NumberColumn(format="%.1f"),
+        league.teams[other].name: st.column_config.NumberColumn(format="%.1f"),
+        "Difference": st.column_config.NumberColumn(format="%+.1f")})
+    st.caption("Add these to the score now and you get the projected final.")
 
 
 def show_league(matchups: list[Matchup], league: League, totals: dict[int, np.ndarray]) -> None:
@@ -119,11 +145,12 @@ def render(nba: NbaData, logs: pd.DataFrame, last_season: dict, league: League |
     _, end = last_day(nba.schedule, league.matchup_began, league.matchup_weeks)
     period, tracker = tracker_now(nba, logs, last_season, version)
     with st.spinner("Playing out every matchup…"):
-        totals = remember("win_odds", (*version, period, now, end, settings),
-                          lambda: simulate(nba, tracker, league, settings, now, end))
+        totals, daily = remember("win_odds_by_day", (*version, period, now, end, settings),
+                                 lambda: simulate(nba, tracker, league, settings, now, end))
     mine = next((m for m in league.matchups if team_id in m.teams), None)
     if mine:
         show_mine(mine, team_id, league, totals)
+        show_days(mine, team_id, league, daily, dt.datetime.fromtimestamp(now, EASTERN).date())
     else:
         st.info("Pick your team in the sidebar to see your own matchup up close.")
     others = [m for m in league.matchups if m is not mine]
