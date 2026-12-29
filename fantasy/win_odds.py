@@ -35,9 +35,12 @@ class Game:
 def play_out(score: float, roster: Iterable[int], days: dict[dt.date, dict[int, Game]],
              fits: dict[int, tuple], slots: dict[int, int], rng: np.random.Generator,
              runs: int = RUNS, slots_on: dict[dt.date, dict[int, int]] | None = None,
-             playing: dict[int, Game] | None = None) -> np.ndarray:
-    """One team's final score in every run. `playing` holds starters whose games are under way."""
-    roster, total = set(roster), np.zeros(runs)
+             playing: dict[int, Game] | None = None,
+             by_day: dict[dt.date | None, float] | None = None) -> np.ndarray:
+    """One team's final score in every run. `playing` holds starters whose games are under way.
+    Pass a `by_day` dict to have it filled with the average points from each day still to come, and
+    from `playing` under None. They add up to the average final score, minus `score`."""
+    roster, parts = set(roster), {None: np.zeros(runs)}
     off = {p: rng.normal(1, WEEK_SPREAD, runs) for p in sorted(roster)}
 
     def result(pid: int, g: Game) -> np.ndarray:
@@ -46,7 +49,7 @@ def play_out(score: float, roster: Iterable[int], days: dict[dt.date, dict[int, 
 
     for pid, g in (playing or {}).items():
         if pid in off:
-            total += result(pid, g)
+            parts[None] += result(pid, g)
     for date, games in days.items():
         mine = {p: games[p] for p in sorted(roster & games.keys()) if games[p].points > 0}
         points = {p: g.points for p, g in mine.items()}
@@ -61,10 +64,14 @@ def play_out(score: float, roster: Iterable[int], days: dict[dt.date, dict[int, 
             here = code == mix
             for p in best_lineup({p: v for p, v in points.items() if p not in out}, fits, room):
                 starts[p] |= here
+        parts[date] = np.zeros(runs)
         for p, g in mine.items():
             if starts[p].any():
-                total += result(p, g) * (starts[p] & (rng.random(runs) < SHOWS_UP))
-    return score + total * rng.normal(1, TEAM_SPREAD, runs)
+                parts[date] += result(p, g) * (starts[p] & (rng.random(runs) < SHOWS_UP))
+    moves = rng.normal(1, TEAM_SPREAD, runs)
+    if by_day is not None:
+        by_day.update({d: float((x * moves).mean()) for d, x in parts.items()})
+    return score + sum(parts.values()) * moves
 
 
 def last_day(schedule: pd.DataFrame, first_period: int, weeks: int = 1) -> tuple[dt.date, dt.date]:
