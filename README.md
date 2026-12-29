@@ -47,7 +47,9 @@ seasons, but [within the margin of error](tests/trade_model/results.md). These t
   whether the odds were honest.
 - **Rest of matchup:** the same for every game left in your matchup, so players with more games get
   credit for them. Enter how many adds you have left, and **Plan your pickups** gives you a day-by-day
-  plan of who to add, who to drop and when.
+  plan of who to add, who to drop and when. **Try your own picks** swaps in other players for a day,
+  shows the points gained or lost and plans the rest of the matchup around them. Both warn you when
+  someone with a game would be stuck on your bench.
 - **My team:** who to add and who to drop, in order, plus your best lineup for each day.
 - **Trades:** what would help your team most, trades to offer that the other manager might really
   accept, and a calculator for any trade with as many players as you like.

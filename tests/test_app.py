@@ -392,6 +392,58 @@ def test_plan_your_pickups(fake):
     assert not at.exception and any("No games are left" in m.value for m in at.markdown)
 
 
+def test_try_your_own_picks(fake):
+    open_matchup(fake)
+    today = dt.datetime.now(espn.EASTERN).date()
+    end = today + dt.timedelta(days=2)
+    at = open_tab(open_app(league="111", team="1"), "Rest of matchup")
+    at.date_input(key=f"matchup_end_{today}").set_value(end).run()
+    at.multiselect(key="plan_keep_1").set_value([])
+    at.number_input(key=f"adds_left_1_{today}_{end}").set_value(2).run()
+    metric = lambda name: next(m for m in at.metric if m.label == name)     # noqa: E731
+    picks = lambda: next(m for m in at.multiselect      # noqa: E731
+                         if m.label == "Players to add that day")
+    assert abs(float(metric("With your picks").delta)) < .05        # the suggestion, until changed
+
+    worst = [p for p in (108, 208, 308, 408) if p not in picks().value][0]
+    picks().set_value([worst]).run()
+    assert not at.exception and float(metric("With your picks").delta) <= 0
+    plan = [d for d in tables(at) if "Games you get" in d][-1]
+    assert f"Player {worst} (your pick)" in set(plan["Add"])
+    drop = next(b for b in at.selectbox if b.label == f"Drop for Player {worst}")
+    drop.set_value(101).run()
+    plan = [d for d in tables(at) if "Games you get" in d][-1].set_index("Add")
+    assert not at.exception and plan.loc[f"Player {worst} (your pick)", "Drop"] == "Player 101"
+
+    picks().set_value([worst, 107]).run()
+    for b in [b for b in at.selectbox if b.label.startswith("Drop for")]:
+        b.set_value(101)
+    at.run()
+    assert not at.exception and any("same roster spot" in e.value for e in at.error)
+    picks().set_value([]).run()
+    assert not at.exception
+    # Then fewer adds left than picks
+    picks().set_value([worst, 107]).run()
+    at.number_input(key=f"adds_left_1_{today}_{end}").set_value(1).run()
+    assert not at.exception
+    at.number_input(key=f"adds_left_1_{today}_{end}").set_value(0).run()
+    assert not at.exception and not any(m.label == "With your picks" for m in at.metric)
+
+
+def test_warns_about_players_with_no_spot(fake, monkeypatch):
+    open_matchup(fake)
+    today = dt.datetime.now(espn.EASTERN).date()
+    one_spot = espn.League.starters.fget
+    monkeypatch.setattr(espn.League, "starters",
+                        property(lambda self: {11: one_spot(self)[11]}))
+    at = open_tab(open_app(league="111", team="1"), "Rest of matchup")
+    end = today + dt.timedelta(days=2)
+    at.date_input(key=f"matchup_end_{today}").set_value(end).run()
+    at.number_input(key=f"adds_left_1_{today}_{end}").set_value(0).run()    # even with none left
+    assert not at.exception
+    assert any("No lineup spot" in w.value and "Player 10" in w.value for w in at.warning)
+
+
 def test_your_players_and_holding(fake):
     open_matchup(fake)      # adds games still to come
     at = open_tab(open_app(league="111", team="1"), "My team")
