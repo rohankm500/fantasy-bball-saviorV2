@@ -183,3 +183,5 @@ ESPN's feeds are unofficial and could change without notice. If the app stops lo
 
 ## Next Steps
 I don't like how the trade feature is and I still think it is a little unreliable so my next move is to figure out ways to make this more reliable and allow me slowly trade up with my league mates and rebuild my team.
+
+Not affiliated with ESPN or the NBA. Free, personal project.
