@@ -2,13 +2,13 @@
 
 Written by `python -m fantasy.record`. Don't edit by hand.
 
-**6 days**, 2026-12-26 to 2026-12-31: 685 guesses.
+**7 days**, 2026-12-26 to 2027-01-01: 778 guesses.
 
 | Version | Average miss | Top 5 pickups scored |
 |---|---|---|
-| Season average | 9.8 | 18.6 |
-| Original formula | 9.7 | 20.7 |
-| Learned formula | 9.5 | 23.1 |
+| Season average | 10.0 | 18.7 |
+| Original formula | 9.8 | 22.0 |
+| Learned formula | 9.7 | 24.6 |
 
 A lower miss is better. A higher top 5 is better.
 
@@ -16,16 +16,17 @@ A lower miss is better. A higher top 5 is better.
 
 | News | Players | We said | Really played |
 |---|---|---|---|
-| active | 658 | 100.0 | 96.8 |
+| active | 741 | 100.0 | 97.2 |
 | day-to-day | 1 | 60.0 | 0.0 |
-| doubtful | 4 | 15.0 | 0.0 |
+| doubtful | 7 | 15.0 | 0.0 |
 | probable | 5 | 90.0 | 100.0 |
-| questionable | 17 | 50.0 | 47.1 |
+| questionable | 24 | 50.0 | 41.7 |
 
 ## By day
 
 | Day | Players | Season average miss | Learned formula miss |
 |---|---|---|---|
+| 2027-01-01 | 85 | 11.4 | 10.7 |
 | 2026-12-31 | 62 | 8.5 | 8.4 |
 | 2026-12-30 | 92 | 9.1 | 8.6 |
 | 2026-12-29 | 149 | 10.8 | 10.4 |
